@@ -13,9 +13,9 @@ import time
 from main_rtt.stlink import list_probes, open_main_rtt
 
 
-PROFILES = ("baseline", "no_i", "no_ff", "p_only", "p_double", "p_fast_ramp", "no_fixed_ff", "p_limit_025")
+PROFILES = ("baseline", "no_i", "no_ff", "p_only", "p_double", "p_fast_ramp", "no_fixed_ff", "p_limit_025", "scut")
 FIELDS = ("ms", "drive", "target_rpm", "rpm", "filtered_rpm", "raw_current", "p_ma", "i_ma", "ff_ma", "cmd_ma",
-          "g1_rpm", "g2_rpm", "g3_rpm")
+          "g1_rpm", "g2_rpm", "g3_rpm", "d_ma")
 IDLE = ("1", "1", "2", "F", "0,0,0,0")
 
 
@@ -109,7 +109,10 @@ def capture(rtt, profile, path):
             if line == "BENCH END":
                 return rows, stop, tx_timing
             if line and line.startswith("BENCH "):
-                row = dict(zip(FIELDS, map(int, line[6:].split(",")), strict=True))
+                values = list(map(int, line[6:].split(",")))
+                if len(values) == len(FIELDS) - 1:
+                    values.append(0)
+                row = dict(zip(FIELDS, values, strict=True))
                 writer.writerow(row)
                 rows.append(row)
     raise TimeoutError("測定の終了応答がありません")

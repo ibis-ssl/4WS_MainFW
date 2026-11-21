@@ -514,6 +514,7 @@ static bool inject_range_reply(unsigned int bus)
 
 static bool mock_power_silent;
 static uint8_t mock_initial_angle;
+static uint8_t mock_g0_rpm;
 static void motor_ticks(unsigned int ms, uint16_t key_adc, bool c610_can2, uint8_t calibration_state)
 {
     while (ms-- != 0U) {
@@ -539,7 +540,9 @@ static void motor_ticks(unsigned int ms, uint16_t key_adc, bool c610_can2, uint8
                 inject(bus, (uint16_t)(0x230U + first), zeros);
                 bool has_reply = inject_startup_reply(bus) || inject_range_reply(bus);
                 if (bus == 0 || c610_can2) {
-                    inject(bus, (uint16_t)(0x201U + first), zeros);
+                    uint8_t feedback[8] = {0};
+                    if (bus == 0) { feedback[3] = mock_g0_rpm; }
+                    inject(bus, (uint16_t)(0x201U + first), feedback);
                     if (!has_reply) { inject(bus, (uint16_t)(0x202U + first), zeros); }
                 }
             }
@@ -728,7 +731,7 @@ static void test_motor_debug(void)
     assert_stop(0); assert_stop(1);
 
     motor_ticks(35, 4095, true, 3);
-    motor_ticks(46, 2400, true, 3);
+    motor_ticks(55, 2400, true, 3);
     assert(app_motor_debug_status() == MOTOR_DEBUG_DRIVE);
     assert_all_drive(1);
     mock_gpio_low = 0;
@@ -1094,6 +1097,25 @@ static void test_rtt_buttons(void)
     assert(memcmp(latest_tx(1, 0x200U)->data, zeros, 8) == 0);
     assert(strncmp(rtt_output, "BENCH ", 6) == 0);
     motor_ticks(260, 4095, true, 3);
+    assert_stop(0); assert_stop(1);
+
+    motor_ticks(900, 4095, true, 3);
+    rtt_input = "bench 8\n";
+    motor_ticks(1, 4095, true, 3);
+    assert(strcmp(rtt_output, "OK bench\n") == 0);
+    motor_ticks(10, 4095, true, 3);
+    assert(memcmp(latest_tx(0, 0x200U)->data, zeros, 8) == 0);
+    motor_ticks(30, 4095, true, 3);
+    mock_g0_rpm = 9;
+    motor_ticks(4, 4095, true, 3);
+    assert(latest_tx(0, 0x200U)->data[0] == 0xFFU);
+    mock_g0_rpm = 0;
+    motor_ticks(80, 4095, true, 3);
+    g0 = latest_tx(0, 0x200U);
+    assert(g0->data[0] == 0x01U && g0->data[1] == 0xF4U);
+    assert(memcmp(g0->data + 2, zeros, 6) == 0);
+    rtt_input = "stop\n";
+    motor_ticks(1, 4095, true, 3);
     assert_stop(0); assert_stop(1);
 }
 

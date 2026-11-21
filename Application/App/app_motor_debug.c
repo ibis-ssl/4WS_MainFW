@@ -22,6 +22,7 @@ enum {
     RANGE_READ_MS = 50, RANGE_FIELD_COUNT = 3, RANGE_READ_COUNT = 2 * RANGE_FIELD_COUNT,
     RTT_DRIVE_MS = 2200, RTT_INIT_KEEPALIVE_MS = 500, BENCH_KEEP_MS = 350, BENCH_COAST_MS = 800,
     BENCH_MAX_RPM = 900, BENCH_OTHER_MOVING_MS = 30,
+    SCUT_BENCH_PROFILE = 8,
     TARGET_ROTOR_RPM = 300, STOPPED_RPM = 40, MAX_ROTOR_RPM = 18000
 };
 
@@ -31,6 +32,8 @@ typedef struct {
     uint8_t samples;
     float filtered_rpm;
     float integral;
+    float prev_rpm, prev_derivative;
+    bool derivative_ready;
     int16_t command_ma;
 } wheel_t;
 
@@ -66,8 +69,9 @@ typedef struct {
 } drive_tuning_t;
 
 #define DRIVE_BASE {0.00105f, 0.002f, 0.13f, 0.0000273f, 300.0f, 0.5f}
-static const drive_tuning_t drive_default = DRIVE_BASE;
-/* G0だけの比較。通常のボタン運転と従来のRTT driveは既定値を使う。 */
+/* SCUTのM2006例の指令カウントをAへ換算する。ランプと電流上限はMain側の試験条件。 */
+static const drive_tuning_t drive_default = {.kp = 0.030f, .ki = 0.00030f, .ramp = 300.0f, .current_limit = 0.5f};
+/* 旧PI＋FFの比較条件は同じ番号で再現する。 */
 static const drive_tuning_t bench_profiles[] = {
     DRIVE_BASE,
     {0.00105f, 0.0f,   0.13f, 0.0000273f, 300.0f, 0.5f},
@@ -80,7 +84,7 @@ static const drive_tuning_t bench_profiles[] = {
 };
 #undef DRIVE_BASE
 
-typedef struct { float p, i, ff; } drive_terms_t;
+typedef struct { float p, i, ff, d; } drive_terms_t;
 static const drive_tuning_t *bench_tuning;
 static bool bench_trace;
 static uint32_t bench_stop_ms, bench_log_ms;
@@ -367,6 +371,8 @@ static void begin_motion(motor_debug_state_t action, user_switch_t key, uint32_t
     }
     for (unsigned int i = 0; i < WHEEL_COUNT; ++i) {
         wheels[i].integral = 0.0f;
+        wheels[i].derivative_ready = false;
+        wheels[i].prev_derivative = 0.0f;
         if (!steering[i / 2U].calibration[i % 2U].initialized) {
             init_observed |= (uint8_t)(1U << i);
         }
@@ -378,7 +384,7 @@ static float clamp(float value, float limit)
     return fmaxf(-limit, fminf(limit, value));
 }
 
-static int16_t drive_current(wheel_t *wheel, float dt, const drive_tuning_t *tuning, drive_terms_t *terms)
+static int16_t legacy_drive_current(wheel_t *wheel, float dt, const drive_tuning_t *tuning, drive_terms_t *terms)
 {
     /* PCと同じ回転数PI・フィードフォワード。積分が飽和を深めるときだけ更新を止める。 */
     float error = ramped_rpm - wheel->filtered_rpm;
@@ -392,16 +398,46 @@ static int16_t drive_current(wheel_t *wheel, float dt, const drive_tuning_t *tun
     return (int16_t)lroundf(output * 1000.0f);
 }
 
+static int16_t scut_drive_current(wheel_t *wheel, float dt, drive_terms_t *terms)
+{
+    const float measured = wheel->feedback.rpm;
+    float error = ramped_rpm - measured;
+    if (fabsf(error) < 5.0f) {
+        error = 0.0f;
+        wheel->integral = 0.0f;
+    }
+    float proportional = drive_default.kp * error;
+    float candidate = wheel->integral + drive_default.ki * error * dt;
+    /* SCUTの条件積分はP＋Iで判定し、測定値から求めたDはその後に加える。 */
+    float predicted = proportional + candidate;
+    float limit = drive_default.current_limit;
+    if ((predicted <= limit || error < 0.0f) && (predicted >= -limit || error > 0.0f)) {
+        wheel->integral = candidate;
+    }
+    float derivative = 0.0f;
+    if (wheel->derivative_ready) {
+        /* 1 msで旧値重み0.3のフィルタを、経過時間に応じて同じ時定数で適用する。 */
+        float old_weight = dt == 0.002f ? 0.09f : powf(0.3f, dt * 1000.0f);
+        float raw_derivative = -0.00005f * (measured - wheel->prev_rpm) / dt;
+        derivative = old_weight * wheel->prev_derivative + (1.0f - old_weight) * raw_derivative;
+    }
+    wheel->derivative_ready = true;
+    wheel->prev_rpm = measured;
+    wheel->prev_derivative = derivative;
+    if (terms != NULL) { *terms = (drive_terms_t){.p = proportional, .i = wheel->integral, .d = derivative}; }
+    return (int16_t)(clamp(proportional + wheel->integral + derivative, limit) * 1000.0f);
+}
+
 static void bench_log(uint32_t now, bool driving, drive_terms_t terms)
 {
     char line[140];
     const wheel_t *wheel = &wheels[0];
-    int length = snprintf(line, sizeof(line), "BENCH %lu,%u,%d,%d,%d,%d,%d,%d,%d,%d,%d,%d,%d\n",
+    int length = snprintf(line, sizeof(line), "BENCH %lu,%u,%d,%d,%d,%d,%d,%d,%d,%d,%d,%d,%d,%d\n",
         (unsigned long)(now - motion_at), (unsigned)driving, driving ? (int)lroundf(ramped_rpm) : 0,
         wheel->feedback.rpm, (int)lroundf(wheel->filtered_rpm), wheel->feedback.raw_current,
         (int)lroundf(terms.p * 1000.0f), (int)lroundf(terms.i * 1000.0f),
         (int)lroundf(terms.ff * 1000.0f), wheel->command_ma,
-        wheels[1].feedback.rpm, wheels[2].feedback.rpm, wheels[3].feedback.rpm);
+        wheels[1].feedback.rpm, wheels[2].feedback.rpm, wheels[3].feedback.rpm, (int)lroundf(terms.d * 1000.0f));
     if (length > 0 && (size_t)length < sizeof(line)) { board_debug_rtt_write(line); }
     bench_log_ms = now;
 }
@@ -418,7 +454,11 @@ static bool send_drive(uint32_t now, uint32_t cycles)
         uint8_t data[8] = {0};
         for (unsigned int i = 2U * bus; i < 2U * bus + 2U; ++i) {
             if (bench_tuning != NULL && i != 0U) { wheels[i].command_ma = 0; }
-            else { wheels[i].command_ma = drive_current(&wheels[i], dt, tuning, bench_tuning != NULL ? &terms : NULL); }
+            else {
+                drive_terms_t *log_terms = bench_tuning != NULL ? &terms : NULL;
+                wheels[i].command_ma = tuning == &drive_default ? scut_drive_current(&wheels[i], dt, log_terms) :
+                    legacy_drive_current(&wheels[i], dt, tuning, log_terms);
+            }
             c610_encode_current(data, i, wheels[i].command_ma);
         }
         if (!board_can_send_immediate((board_can_bus_t)bus, 0x200U, data, 8)) { return false; }
@@ -559,7 +599,7 @@ void app_motor_debug_latch_fault(void)
 
 static void start_bench(const char *argument, uint32_t now)
 {
-    if (strlen(argument) != 1U || argument[0] < '0' || argument[0] > '7' || bench_trace ||
+    if (strlen(argument) != 1U || argument[0] < '0' || argument[0] > '0' + SCUT_BENCH_PROFILE || bench_trace ||
         app_board_reset_status() != BOARD_RESET_READY || app_steer_update_locked() || app_power_update_locked() ||
         !power_board_battery_fresh(now) || !power_board_supply_on() || user_mode_code() != DEBUG_MODE_CODE ||
         !app_motor_debug_idle() || !neutral_seen || !mode_active || fault || any_stop_pending()) {
@@ -567,7 +607,8 @@ static void start_bench(const char *argument, uint32_t now)
         return;
     }
     /* 浮かせたG0の試験では操舵指令を送らず、校正値に依存しない。帰還と故障監視は継続する。 */
-    bench_tuning = &bench_profiles[(unsigned)(argument[0] - '0')];
+    unsigned int profile = (unsigned int)(argument[0] - '0');
+    bench_tuning = profile == SCUT_BENCH_PROFILE ? &drive_default : &bench_profiles[profile];
     if (!motion_ready(MOTOR_DEBUG_DRIVE, now, true)) {
         bench_tuning = NULL;
         board_debug_rtt_write("REJECT bench\n");
