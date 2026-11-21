@@ -20,7 +20,7 @@ steer_temperature_t app_motor_debug_temperature(uint32_t now);
 void app_motor_debug_rtt_command(const char *command);
 bool app_motor_debug_idle(void);
 void app_motor_debug_latch_fault(void);
-void app_motor_debug_process(uint32_t now, uint8_t selected, user_switch_t key);
+void app_motor_debug_process(uint32_t now, uint8_t selected, user_switch_t key, bool remote_button);
 motor_debug_state_t app_motor_debug_status(void);
 
 /* UART診断用の最新値。受信済み、鮮度、軸状態で数値の有効性を判定する。 */

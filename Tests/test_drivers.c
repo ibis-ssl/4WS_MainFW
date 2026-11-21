@@ -1005,6 +1005,11 @@ static void test_upper_oled(void)
     rtt_input = "cmd 0\n";
     motor_ticks(1, 4095, true, 3);
     assert(strcmp(rtt_output, "REJECT cmd\n") == 0 && app_upper_input_read(mock_tick).rtt.rejected == 1U);
+    data[24] = 0x93U; data[25] = 0x88U;
+    assert(!app_upper_input_accept(UPPER_RTT, data, sizeof(data), mock_tick));
+    data[25] = 0x87U;
+    assert(app_upper_input_accept(UPPER_RTT, data, sizeof(data), mock_tick));
+    assert(app_upper_input_read(mock_tick).speed_mm_s == 5000);
 
     motor_ticks(40, 3500, true, 3); /* 概要から左へ、FWページへ直接移動 */
     assert(latest_tx(0, 0x610U)->data[0] == 4U && latest_tx(1, 0x600U)->data[0] == 4U);
@@ -1030,6 +1035,46 @@ static void test_upper_oled(void)
     /* ページ送りのボタンを押したままモードを変えても、固定画面を維持する。 */
     motor_ticks(160, 3500, true, 3);
     assert_oled_row(2, "G0    123 S3");
+}
+
+static void test_rtt_buttons(void)
+{
+    assert(app_init());
+    mock_gpio_low = 3;
+    motor_ticks(800, 4095, true, 3);
+    rtt_input = "btn 3 08\n";
+    motor_ticks(1, 4095, true, 3);
+    assert(strcmp(rtt_output, "REJECT btn\n") == 0);
+    rtt_input = "btn 3 00\n";
+    motor_ticks(40, 4095, true, 3);
+    assert(strcmp(rtt_output, "OK btn\n") == 0);
+    rtt_input = "btn 4 08\n";
+    motor_ticks(1, 4095, true, 3);
+    assert(strcmp(rtt_output, "REJECT btn\n") == 0);
+    rtt_input = "btn 3 03\n";
+    motor_ticks(1, 4095, true, 3);
+    assert(strcmp(rtt_output, "REJECT btn\n") == 0);
+    rtt_input = "btn 3 08\n";
+    motor_ticks(70, 4095, true, 3);
+    assert(app_motor_debug_status() == MOTOR_DEBUG_DRIVE);
+    rtt_input = "btn 3 00\n";
+    motor_ticks(40, 4095, true, 3);
+    assert_stop(0); assert_stop(1);
+    rtt_input = "btn 3 01\n";
+    motor_ticks(65, 4095, true, 3);
+    assert(app_motor_debug_status() == MOTOR_DEBUG_INIT);
+    rtt_input = "btn 3 00\n";
+    motor_ticks(80, 4095, true, 2);
+    assert(app_motor_debug_status() == MOTOR_DEBUG_INIT);
+    motor_ticks(110, 4095, true, 2);
+    assert_stop(0); assert_stop(1);
+    rtt_input = "btn 3 00\n";
+    motor_ticks(30, 4095, true, 3);
+    rtt_input = "btn 3 08\n";
+    motor_ticks(70, 4095, true, 3);
+    assert(app_motor_debug_status() == MOTOR_DEBUG_DRIVE);
+    motor_ticks(30, 3500, true, 3);
+    assert_stop(0); assert_stop(1);
 }
 
 static uint32_t power_word(const uint8_t *data)
@@ -1134,6 +1179,7 @@ int main(int argc, char **argv)
     if (argc>1 && strcmp(argv[1],"power")==0) { test_power_supply(); puts("PASS: power keepalive, HV standby and shutdown"); return 0; }
     if (argc>1 && strcmp(argv[1],"power-bench")==0) { test_power_bench(); puts("PASS: power limits, mouse and kicker mode interlock"); return 0; }
     if (argc>1 && strcmp(argv[1],"upper-oled")==0) { test_upper_oled(); puts("PASS: SW7, RTT priority, firmware IDs and OLED pages"); return 0; }
+    if (argc>1 && strcmp(argv[1],"rtt-buttons")==0) { test_rtt_buttons(); puts("PASS: RTT button mode, release, lease and physical takeover"); return 0; }
     if (argc>1 && strcmp(argv[1],"power-fw")==0) { test_power_firmware(); puts("PASS: power firmware update, recovery after lost block ACK and boot verification"); return 0; }
     test_can(); test_uart(); test_adc_switch(); test_buzzer(); test_power();
     test_control_timer();

@@ -93,13 +93,13 @@ void app_process(void)
     }
     app_board_reset_process(board_millis());
     if (power_board_supply_fault()) { app_motor_debug_latch_fault(); }
-    app_host_rtt_process();
     uint32_t now = board_millis();
     uint8_t mode = user_mode_code();
     user_switch_t pressed = user_switch_read();
-    app_motor_debug_process(now, mode, pressed);
+    bool remote_button = app_host_rtt_process(now, mode, &pressed);
+    app_motor_debug_process(now, mode, pressed, remote_button);
     const bool power_update = app_power_update_locked();
-    app_power_features_process(now, power_update || app_steer_update_locked(), mode, pressed);
+    app_power_features_process(now, power_update || app_steer_update_locked(), mode, pressed, remote_button);
     /* ステア更新時は給電を維持し、電源自身の更新時は出力を切る。 */
     bool allowed = !power_update && app_board_reset_power_allowed(now) &&
                    app_motor_debug_status() != MOTOR_DEBUG_FAULT;

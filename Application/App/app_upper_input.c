@@ -30,6 +30,17 @@ static uint16_t be16(const uint8_t *data)
     return (uint16_t)((uint16_t)data[0] << 8U) | data[1];
 }
 
+static bool rtt_speed_allowed(const uint8_t *data)
+{
+    unsigned int wheels = data[23] == 5U ? 4U : 1U;
+    int32_t min = wheels == 4U ? -5000 : 0;
+    for (unsigned int i = 0; i < wheels; ++i) {
+        int32_t speed = (int32_t)be16(data + 24U + 4U*i) - 32767;
+        if (speed < min || speed > 5000) { return false; }
+    }
+    return true;
+}
+
 bool app_upper_input_accept(upper_source_t source, const uint8_t *data, size_t size, uint32_t now)
 {
     if (source != UPPER_CM4 && source != UPPER_RTT) { return false; }
@@ -44,6 +55,7 @@ bool app_upper_input_accept(upper_source_t source, const uint8_t *data, size_t s
             if (be16(data + i) == UINT16_MAX) { input->rejected++; return false; }
         }
     }
+    if (source == UPPER_RTT && !rtt_speed_allowed(data)) { input->rejected++; return false; }
     uint32_t start = now - now % RATE_BUCKET_MS;
     rate_bucket_t *bucket = &input->rate[(start / RATE_BUCKET_MS) % RATE_BUCKETS];
     if (bucket->at != start) { *bucket = (rate_bucket_t){.at = start}; }

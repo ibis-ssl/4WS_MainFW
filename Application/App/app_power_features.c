@@ -16,6 +16,7 @@ static uint8_t dribbler_duty_percent;
 static user_switch_t key;
 static bool neutral, press_used, armed, dribbler_active, dribbler_zero_sent, reset_sent;
 static bool fault_reset_neutral;
+static bool armed_remote, dribbler_remote;
 static const char *block;
 static app_mouse_status_t mouse;
 static struct { bool seen; uint32_t at; float rps; } dribbler;
@@ -120,7 +121,7 @@ static void warnings(uint32_t now)
     }
 }
 
-void app_power_features_process(uint32_t now, bool update_locked, uint8_t selected, user_switch_t pressed)
+void app_power_features_process(uint32_t now, bool update_locked, uint8_t selected, user_switch_t pressed, bool remote_button)
 {
     bool mode_changed = selected != mode;
     if (key != pressed) { key = pressed; key_at = now; press_used = false; }
@@ -144,6 +145,7 @@ void app_power_features_process(uint32_t now, bool update_locked, uint8_t select
                         power.capacitor_voltage <= 110.0f && power.flags_valid &&
                         now - power.flags_ms < TELEMETRY_MS && (power.flags & 0x18U) == 0x18U;
     if (interlock || mode_changed || !kicker_mode || !kicker_ready || pressed == USER_SWITCH_LEFT ||
+        (armed && armed_remote && !remote_button) ||
         (armed && now - armed_at >= ARM_LIMIT_MS)) {
         if (armed) { neutral = false; }
         armed = false;
@@ -152,6 +154,7 @@ void app_power_features_process(uint32_t now, bool update_locked, uint8_t select
     float rps;
     if (dribbler.seen && !dribbler_zero_sent) { dribbler_zero_sent = send_dribbler(0.0f); }
     bool drive = !interlock && dribbler_zero_sent && selected == DRIBBLER_MODE && neutral && pressed == USER_SWITCH_CENTER &&
+                 (!dribbler_active || dribbler_remote == remote_button) &&
                  app_power_features_dribbler(now, &rps);
     if (!drive && dribbler_active) {
         if (pressed == USER_SWITCH_CENTER) { neutral = false; }
@@ -179,7 +182,8 @@ void app_power_features_process(uint32_t now, bool update_locked, uint8_t select
     bool ball_present = ball.detected && now - ball.at < TELEMETRY_MS;
     if (drive && (!dribbler_active || now - drive_at >= 20U)) {
         if (send_dribbler(ball_present ? 0.5f : 0.2f)) {
-            dribbler_active = true; dribbler_duty_percent = ball_present ? 50U : 20U; drive_at = now;
+            dribbler_active = true; dribbler_remote = remote_button;
+            dribbler_duty_percent = ball_present ? 50U : 20U; drive_at = now;
         }
         else { neutral = false; }
     }
@@ -187,6 +191,7 @@ void app_power_features_process(uint32_t now, bool update_locked, uint8_t select
     press_used = true;
     if (pressed == USER_SWITCH_FORWARD && !armed) {
         armed = power_board_test_charge();
+        armed_remote = remote_button;
         armed_at = now;
     } else if (armed && (selected == KICKER_MANUAL || ball_present) &&
                (pressed == USER_SWITCH_CENTER || pressed == USER_SWITCH_BACK) && now - last_kick >= KICK_INTERVAL_MS) {

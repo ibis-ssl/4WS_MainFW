@@ -9,6 +9,9 @@
 #include <stdio.h>
 #include <string.h>
 
+enum { BUTTON_LEASE_MS = 150 };
+static struct { bool active; uint32_t at, generation; uint8_t mode; user_switch_t key; } buttons;
+
 static int hex_digit(char ch)
 {
     if (ch >= '0' && ch <= '9') { return ch - '0'; }
@@ -100,8 +103,37 @@ static void power_command(const char *line)
     board_debug_rtt_write(ok ? "OK pwr\n" : "REJECT pwr\n");
 }
 
-static void dispatch(const char *line)
+static void dispatch(const char *line, uint32_t now, uint8_t mode, user_switch_t physical)
 {
+    if (strcmp(line, "btn off") == 0) {
+        buttons.active = false;
+        board_debug_rtt_write("OK btn\n");
+        return;
+    }
+    if (strncmp(line, "btn ", 4) == 0) {
+        const char *cursor = line + 4;
+        uint32_t requested_mode, key;
+        bool ok = read_number(&cursor, 10, &requested_mode, ' ') && read_number(&cursor, 16, &key, '\0') &&
+            (key == 0U || key == 1U || key == 2U || key == 4U || key == 8U || key == 16U) &&
+            mode <= 9U && requested_mode == mode && physical == USER_SWITCH_NONE &&
+            !app_steer_update_locked() && !app_power_update_locked() && (buttons.active || key == 0U);
+        if (ok) {
+            if (!buttons.active) { buttons.generation++; }
+            buttons.active = true; buttons.at = now; buttons.mode = mode; buttons.key = (user_switch_t)key;
+        }
+        board_debug_rtt_write(ok ? "OK btn\n" : "REJECT btn\n");
+        return;
+    }
+    if (strcmp(line, "input_status") == 0) {
+        upper_input_t upper = app_upper_input_read(now);
+        const char *source = upper.source == UPPER_RTT ? "RTT" : upper.source == UPPER_CM4 ? "CM4" : "NONE";
+        char out[105];
+        (void)snprintf(out, sizeof(out), "INPUT sw=%u src=%s hz=%u cm4=%u buttons=%u key=%02X\n", (unsigned)mode,
+                       source, upper.rtt.hz, upper.cm4.hz, (unsigned)buttons.active,
+                       (unsigned)(buttons.active ? buttons.key : physical));
+        board_debug_rtt_write(out);
+        return;
+    }
     if (strncmp(line, "cmd ", 4) == 0) {
         const char *hex = line + 4;
         uint8_t data[UPPER_PACKET_SIZE];
@@ -113,7 +145,7 @@ static void dispatch(const char *line)
                 data[size] = (uint8_t)(high * 16 + low);
             }
         }
-        bool ok = app_upper_input_accept(UPPER_RTT, data, size, board_millis());
+        bool ok = app_upper_input_accept(UPPER_RTT, data, size, now);
         board_debug_rtt_write(ok ? "OK cmd\n" : "REJECT cmd\n");
         return;
     }
@@ -129,7 +161,6 @@ static void dispatch(const char *line)
     }
     if (strncmp(line, "fw_", 3) != 0) { app_motor_debug_rtt_command(line); return; }
     if (strcmp(line, "fw_status") == 0) { update_status(); return; }
-    uint32_t now = board_millis();
     bool ok = false;
     if (strncmp(line, "fw_begin ", 9) == 0) {
         const char *cursor = line + 9;
@@ -147,17 +178,22 @@ static void dispatch(const char *line)
     board_debug_rtt_write(ok ? "OK fw\n" : "REJECT fw\n");
 }
 
-void app_host_rtt_process(void)
+bool app_host_rtt_process(uint32_t now, uint8_t mode, user_switch_t *key)
 {
     static char line[2U * STEER_UPDATE_CHUNK_SIZE + 24U];
     static size_t length;
     static bool discard;
+    const user_switch_t physical = *key;
+    bool was_active = buttons.active;
+    uint32_t generation = buttons.generation;
+    if (mode != buttons.mode || physical != USER_SWITCH_NONE || now - buttons.at >= BUTTON_LEASE_MS ||
+        app_steer_update_locked() || app_power_update_locked()) { buttons.active = false; }
     uint8_t byte;
-    for (unsigned int n = 0; n < 128U && board_debug_rtt_read(&byte); ++n) {
+    for (unsigned int n = 0; n < 384U && board_debug_rtt_read(&byte); ++n) {
         if (byte == '\r') { continue; }
         if (byte == '\n') {
             if (discard) { board_debug_rtt_write("REJECT line\n"); }
-            else { line[length] = '\0'; dispatch(line); }
+            else { line[length] = '\0'; dispatch(line, now, mode, physical); }
             length = 0;
             discard = false;
         } else {
@@ -165,4 +201,8 @@ void app_host_rtt_process(void)
             if (!discard) { line[length++] = (char)byte; }
         }
     }
+    if (app_steer_update_locked() || app_power_update_locked()) { buttons.active = false; }
+    bool use_remote = buttons.active && (!was_active || generation == buttons.generation);
+    if (use_remote) { *key = buttons.key; }
+    return use_remote;
 }

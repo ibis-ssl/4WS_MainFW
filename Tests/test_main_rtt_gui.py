@@ -1,0 +1,122 @@
+"""RTT GUIの指令形式・送信スケジュールをローカルのTCP応答で確認する。"""
+
+from dataclasses import replace
+import math
+from pathlib import Path
+from queue import Empty
+import socketserver
+import struct
+import sys
+import threading
+import time
+import unittest
+
+sys.path.insert(0, str(Path(__file__).resolve().parents[1] / "Script"))
+from main_rtt_gui_transport import Command, RttClient, Transmission
+
+
+def word(packet, at):
+    return struct.unpack_from(">H", packet, at)[0] - 32767
+
+
+class PacketTests(unittest.TestCase):
+    def test_polar_limits_and_header(self):
+        packet = Command(speed=5, direction=-360, heading=270, kick=50, dribble=25).packet()
+        self.assertEqual((len(packet), packet[0], packet[10], packet[11], packet[22], packet[23]), (64, 254, 10, 5, 9, 3))
+        self.assertEqual((word(packet, 24), word(packet, 8)), (5000, -16384))
+        self.assertAlmostEqual(word(packet, 26) / 1000, -math.tau, delta=.001)
+        for command in (Command(speed=5.001), Command(speed=-.001), Command(direction=360.1)):
+            with self.assertRaises(ValueError):
+                command.packet()
+
+    def test_axis_limits(self):
+        packet = Command(mode=5, wheels=((5, 1800), (-5, -1800), (0, 0), (1, 90))).packet()
+        self.assertEqual([word(packet, pos) for pos in (24, 26, 28, 30, 32, 34, 36)],
+                         [5000, 32767, -5000, -32767, 0, 0, 1000])
+        with self.assertRaises(ValueError):
+            Command(mode=5, wheels=((-5.001, 0),) * 4).packet()
+
+
+class FakeMain(socketserver.StreamRequestHandler):
+    def handle(self):
+        while True:
+            try:
+                data = self.rfile.readline()
+            except OSError:
+                return
+            if not data:
+                return
+            line = data.decode().strip()
+            self.server.received.append(line)
+            if line == "input_status":
+                reply = b"INPUT sw=3 src=NONE hz=0 cm4=0 buttons=0 key=00\n"
+            elif line.startswith("btn "):
+                reply = b"OK btn\n"
+            elif line.startswith("cmd "):
+                reply = b"OK cmd\n"
+            else:
+                reply = b"REJECT line\n"
+            try:
+                self.wfile.write(reply)
+            except OSError:
+                return
+
+
+class TransportTests(unittest.TestCase):
+    def setUp(self):
+        self.server = socketserver.ThreadingTCPServer(("127.0.0.1", 0), FakeMain)
+        self.server.daemon_threads = True
+        self.server.received = []
+        self.thread = threading.Thread(target=self.server.serve_forever, kwargs={"poll_interval": .03}, daemon=True)
+        self.thread.start()
+        self.client = RttClient(*self.server.server_address)
+
+    def tearDown(self):
+        self.client.close()
+        self.client.thread.join(1)
+        self.server.shutdown()
+        self.server.server_close()
+        self.thread.join(1)
+
+    def received(self, prefix):
+        return [line for line in self.server.received if line.startswith(prefix)]
+
+    def wait(self, condition):
+        deadline = time.monotonic() + 2
+        while not condition():
+            if time.monotonic() > deadline:
+                self.fail(f"RTT条件が時間内に成立しませんでした: {self.server.received[-10:]}")
+            time.sleep(.005)
+
+    def test_live_stream_and_button_release(self):
+        state = Transmission(Command().packet(), buttons=True, once=1, summary="initial")
+        self.client.update(state)
+        self.wait(lambda: self.received("btn 3 00"))
+        state = replace(state, key=8)
+        self.client.update(state)
+        self.wait(lambda: self.received("btn 3 08") and self.received("cmd "))
+        self.assertLess(self.server.received.index("btn 3 00"), self.server.received.index("btn 3 08"))
+        state = replace(state, key=0, streaming=True, rate=50)
+        self.client.update(state)
+        self.wait(lambda: len(self.received("cmd ")) >= 4)
+        state = replace(state, packet=Command(speed=5, direction=360).packet(), rate=200, summary="live")
+        self.client.update(state)
+        self.wait(lambda: word(bytes.fromhex(self.received("cmd ")[-1][4:]), 24) == 5000)
+        self.client.update(replace(state, buttons=False, streaming=False))
+        self.wait(lambda: self.received("btn off"))
+        count = len(self.received("cmd "))
+        time.sleep(.08)
+        self.assertEqual(len(self.received("cmd ")), count)
+        packets = [bytes.fromhex(line[4:]) for line in self.received("cmd ")]
+        self.assertEqual([p[1] for p in packets], list(range(len(packets))))
+        events = []
+        while True:
+            try:
+                events.append(self.client.events.get_nowait())
+            except Empty:
+                break
+        self.assertIn(("sent", "live"), events)
+
+
+if __name__ == "__main__":
+    unittest.main()

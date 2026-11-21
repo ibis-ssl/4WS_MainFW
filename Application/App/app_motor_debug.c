@@ -52,7 +52,7 @@ static steering_t steering[BOARD_CAN_COUNT];
 static motor_debug_state_t motion;
 static user_switch_t raw_key, running_key;
 static bool raw_mode, mode_active, neutral_seen;
-static bool fault, fault_handled, interrupted, rtt_motion;
+static bool fault, fault_handled, interrupted, rtt_motion, remote_button_motion;
 static uint8_t init_waiting, init_observed;
 static uint8_t stop_repeats[BOARD_CAN_COUNT];
 static uint32_t mode_at, input_at, motion_at, last_process, last_state, last_angle, last_drive, last_stop;
@@ -242,6 +242,7 @@ static void begin_stop(uint32_t now)
     motion = MOTOR_DEBUG_OFF;
     neutral_seen = false;
     rtt_motion = false;
+    remote_button_motion = false;
     for (unsigned int i = 0; i < WHEEL_COUNT; ++i) { wheels[i].command_ma = 0; }
     last_stop = now - DRIVE_PERIOD_MS;
     for (unsigned int bus = 0; bus < BOARD_CAN_COUNT; ++bus) {
@@ -507,8 +508,9 @@ static bool motion_released(user_switch_t key, uint32_t now)
     return key != running_key && (motion != MOTOR_DEBUG_INIT || key != USER_SWITCH_NONE);
 }
 
-void app_motor_debug_process(uint32_t now, uint8_t selected, user_switch_t key)
+void app_motor_debug_process(uint32_t now, uint8_t selected, user_switch_t key, bool remote_button)
 {
+    if (remote_button_motion && !remote_button) { begin_stop(now); }
     if (app_steer_update_locked() || app_power_update_locked()) {
         neutral_seen = false;
         for (unsigned int bus = 0; bus < BOARD_CAN_COUNT; ++bus) { invalidate_range(&steering[bus]); }
@@ -556,7 +558,10 @@ void app_motor_debug_process(uint32_t now, uint8_t selected, user_switch_t key)
             if (key == USER_SWITCH_LEFT || key == USER_SWITCH_RIGHT) { action = MOTOR_DEBUG_STEER; }
             if (key == USER_SWITCH_FORWARD || key == USER_SWITCH_BACK) { action = MOTOR_DEBUG_DRIVE; }
             neutral_seen = false;
-            if (key != USER_SWITCH_INVALID && motion_ready(action, now, true)) { begin_motion(action, key, now); }
+            if (key != USER_SWITCH_INVALID && motion_ready(action, now, true)) {
+                begin_motion(action, key, now);
+                remote_button_motion = remote_button;
+            }
         }
     }
     bool sent = true;
