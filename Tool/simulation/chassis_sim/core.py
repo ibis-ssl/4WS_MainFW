@@ -31,7 +31,7 @@ class Config:
     voltage: float = 22.2
     motor_kt: float = 0.005
     drive_efficiency: float = 1.0
-    current_limit: float = 0.5
+    current_limit: float = 5.0
     motor_no_load_rpm_24v: float = 18000.0
     wheel_inertia: float = 3.0e-6
     steering_counts_per_turn: float = 387286.0
@@ -46,7 +46,7 @@ class Config:
     wheel_kp: float = 40.0
     wheel_ki: float = 5.0
     drive_controller: str = "scut"
-    contact_model: str = "no_slip"
+    contact_model: str = "friction"
     acceleration_limit: float = 1.0
     acceleration_ff: float = 0.0
     dt: float = 0.001

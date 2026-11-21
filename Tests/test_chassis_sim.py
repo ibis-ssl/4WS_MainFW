@@ -115,7 +115,9 @@ class ConfigurationTest(unittest.TestCase):
         self.assertEqual(config.dt, 0.001)
         self.assertEqual(config.control_period, 0.002)
         self.assertEqual(config.drive_period, 0.002)
-        self.assertEqual(config.current_limit, 0.5)
+        self.assertEqual(config.current_limit, 5.0)
+        self.assertEqual(config.mu, 0.8)
+        self.assertEqual(config.contact_model, "friction")
         self.assertEqual(config.contact_positions(),
                          ((0.042, 0.052), (0.042, -0.052), (-0.050, 0.044), (-0.050, -0.044)))
 
@@ -167,7 +169,7 @@ class SimulatorTest(unittest.TestCase):
         self.assertAlmostEqual(state["odom_omega"], 0.9)
 
     def test_main_current_updates_every_two_physics_steps(self):
-        simulator = Simulator(Config(drive_controller="pi_ff", acceleration_ff=0.05))
+        simulator = Simulator(Config(contact_model="no_slip", drive_controller="pi_ff", acceleration_ff=0.05))
         command = Command(vx=0.2)
         first, held, updated = (simulator.step(command)["wheels"][0] for _ in range(3))
         self.assertGreater(first["ff_current"], 0.13)
@@ -177,7 +179,7 @@ class SimulatorTest(unittest.TestCase):
     def test_fixed_heading_arc_has_lateral_acceleration_at_constant_speed(self):
         from chassis_sim.scenarios import command_at
 
-        simulator = Simulator()
+        simulator = Simulator(Config(contact_model="no_slip"))
         for _ in range(3000):
             state = simulator.step(command_at("circle_fixed_yaw", simulator.time))
         self.assertAlmostEqual(state["yaw"], 0.0, places=2)
