@@ -1,0 +1,135 @@
+{
+  "format": "ssl_robot_command_profiles",
+  "source_start_ns": 1777165456837114715,
+  "source_file": "log.mcap.zstd",
+  "source_topic": "/robot_commands",
+  "source_message_type": "crane_msgs/msg/RobotCommands",
+  "playback": "62.5 Hz前後の原指令をゼロ次ホールド。並進加速度と目標角速度は機体側で生成",
+  "profiles": [
+    {
+      "name": "ssl_inplay_robot8",
+      "file": "ssl_inplay_robot8.csv",
+      "description": "SSL実試合: INPLAY開始・複数方向への加速・4 m/s到達",
+      "robot_id": 8,
+      "source_window_s": [
+        65.296908799,
+        71.296908799
+      ],
+      "duration_s": 6.0,
+      "samples": 376,
+      "sample_rate_hz": 62.5130034131906,
+      "initial_log_pose": {
+        "x": 1.7882730960845947,
+        "y": -0.4029451310634613,
+        "yaw": 2.7333438396453857
+      },
+      "coordinate_normalization": "初期yawを0、初期位置を原点としてフィールド座標を回転・平行移動",
+      "acceleration_limit_m_s2": 3.0,
+      "acceleration_limit_source": "G474_Orion_main setTargetAccel()のフォールバック値",
+      "angular_velocity_limit_range_rad_s": [
+        0.0,
+        10.0
+      ]
+    },
+    {
+      "name": "ssl_heading_robot5",
+      "file": "ssl_heading_robot5.csv",
+      "description": "SSL実試合: 高速斜め移動と大きな姿勢変更",
+      "robot_id": 5,
+      "source_window_s": [
+        209.137921978,
+        215.137921978
+      ],
+      "duration_s": 6.0,
+      "samples": 375,
+      "sample_rate_hz": 62.360111087228034,
+      "initial_log_pose": {
+        "x": -2.286998987197876,
+        "y": -0.44725850224494934,
+        "yaw": 2.4645605087280273
+      },
+      "coordinate_normalization": "初期yawを0、初期位置を原点としてフィールド座標を回転・平行移動",
+      "acceleration_limit_m_s2": 3.0,
+      "acceleration_limit_source": "G474_Orion_main setTargetAccel()のフォールバック値",
+      "angular_velocity_limit_range_rad_s": [
+        0.0,
+        10.0
+      ]
+    },
+    {
+      "name": "ssl_direction_change_robot2",
+      "file": "ssl_direction_change_robot2.csv",
+      "description": "SSL実試合: 4 m/s級の直角方向転換",
+      "robot_id": 2,
+      "source_window_s": [
+        513.200208833,
+        519.200208833
+      ],
+      "duration_s": 6.0,
+      "samples": 375,
+      "sample_rate_hz": 62.33960239076908,
+      "initial_log_pose": {
+        "x": 0.3018611669540405,
+        "y": 4.20623254776001,
+        "yaw": -2.4496732393847864
+      },
+      "coordinate_normalization": "初期yawを0、初期位置を原点としてフィールド座標を回転・平行移動",
+      "acceleration_limit_m_s2": 3.0,
+      "acceleration_limit_source": "G474_Orion_main setTargetAccel()のフォールバック値",
+      "angular_velocity_limit_range_rad_s": [
+        0.0,
+        10.0
+      ]
+    },
+    {
+      "name": "ssl_high_speed_robot4",
+      "file": "ssl_high_speed_robot4.csv",
+      "description": "SSL実試合: 4 m/s級の高速斜め移動",
+      "robot_id": 4,
+      "source_window_s": [
+        694.207413412,
+        700.207413412
+      ],
+      "duration_s": 6.0,
+      "samples": 376,
+      "sample_rate_hz": 62.50788285868922,
+      "initial_log_pose": {
+        "x": 3.881216287612915,
+        "y": -2.1111483573913574,
+        "yaw": 2.559504270553589
+      },
+      "coordinate_normalization": "初期yawを0、初期位置を原点としてフィールド座標を回転・平行移動",
+      "acceleration_limit_m_s2": 3.0,
+      "acceleration_limit_source": "G474_Orion_main setTargetAccel()のフォールバック値",
+      "angular_velocity_limit_range_rad_s": [
+        0.0,
+        10.0
+      ]
+    },
+    {
+      "name": "ssl_endgame_robot3",
+      "file": "ssl_endgame_robot3.csv",
+      "description": "SSL実試合: 試合終盤の4 m/s級高速移動",
+      "robot_id": 3,
+      "source_window_s": [
+        1225.310894027,
+        1231.310894027
+      ],
+      "duration_s": 6.0,
+      "samples": 375,
+      "sample_rate_hz": 62.47730412740529,
+      "initial_log_pose": {
+        "x": -3.861219882965088,
+        "y": 1.623024582862854,
+        "yaw": -1.5077866315841675
+      },
+      "coordinate_normalization": "初期yawを0、初期位置を原点としてフィールド座標を回転・平行移動",
+      "acceleration_limit_m_s2": 3.0,
+      "acceleration_limit_source": "G474_Orion_main setTargetAccel()のフォールバック値",
+      "angular_velocity_limit_range_rad_s": [
+        0.0,
+        10.0
+      ]
+    }
+  ]
+}

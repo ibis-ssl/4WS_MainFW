@@ -10,6 +10,8 @@ Classic CAN転送と旧電源基板通信、Orion形式のCANテレメトリー�
 
 車輪を浮かせた状態でG0だけの速度制御を比較する場合は `uv run c610-bench --arm` を使用します。[比較試験の手順](doc/atlas_bringup.md#c610のg0比較試験)
 
+PC上で機体応答を確認するには `uv run --locked --extra simulation chassis-sim` を使用します。[機体シミュレーター](doc/chassis_simulator.md)
+
 CANはVIO修正後の2026-10-09に両バスの実機受信とOrion形式の解析を確認しました。CAN2では受信キュー満杯による破棄が継続しており、負荷時の取りこぼし対策が残っています。OLEDはSDA=PB7・SCL=PA15（J18-3）で、内部プルアップのまま50→100→200→400 kHzへ段階的に上げ、400 kHz設定で60秒間の画面転送エラー0・約10回/秒の更新を確認しました。現在は400 kHz設定です。実際のSCL周波数・立上り時間の波形確認は未実施です。IMUは実機取得を確認済みです。
 
 400 kHz設定・Debug FWの実測では、LCDの全画面描画は平均約0.31 ms、I2C同期送信の合計は約31.04 ms、描画開始から全画面転送完了まで約37.60 msです。計測条件と再読取りは[OLED計測](doc/peripherals.md#oled描画転送時間の計測)を参照してください。

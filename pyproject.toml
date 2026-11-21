@@ -7,6 +7,8 @@ dependencies = []
 
 [project.optional-dependencies]
 can-capture = ["python-can==4.6.1", "pyserial==3.5"]
+simulation = ["numpy>=2,<3", "matplotlib>=3.9,<4"]
+rosbag-profile = ["mcap>=1.3,<2", "mcap-ros2-support>=0.5,<1", "PyYAML>=6,<7", "zstandard>=0.23,<1"]
 
 [project.scripts]
 main-rtt-gui = "main_rtt.main_rtt_gui:main"
@@ -17,12 +19,16 @@ estimate-atlas-can = "main_diagnostics.estimate_atlas_can:main"
 c610-bench = "main_diagnostics.c610_bench:main"
 read-monitor = "main_diagnostics.read_monitor:main"
 read-oled-timing = "main_diagnostics.read_oled_timing:main"
+chassis-sim = "chassis_sim.cli:main"
 
 [build-system]
 requires = ["setuptools>=64"]
 build-backend = "setuptools.build_meta"
 
 [tool.setuptools]
-package-dir = {"" = "Script", main_rtt = "Tool/main_rtt", main_diagnostics = "Tool/diagnostics"}
-packages = ["main_rtt", "main_diagnostics"]
+package-dir = {"" = "Script", main_rtt = "Tool/main_rtt", main_diagnostics = "Tool/diagnostics", chassis_sim = "Tool/simulation/chassis_sim"}
+packages = ["main_rtt", "main_diagnostics", "chassis_sim"]
 py-modules = ["main_debug_rtt"]
+
+[tool.setuptools.package-data]
+chassis_sim = ["profile_data/*.csv", "profile_data/*.json"]
