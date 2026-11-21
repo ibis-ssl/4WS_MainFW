@@ -20,6 +20,8 @@ CANはVIO修正後の2026-10-09に両バスの実機受信とOrion形式の解�
 
 ユーザーコードは`Application/`に配置します。実装仕様とAPIは[基礎ドライバ](doc/drivers.md)、追加機器は[CAN・IMU・OLED](doc/peripherals.md)、配置方針は[コード階層](doc/architecture.md)を参照してください。Main起動時は電源基板とステア2基板へ再起動を要求し、C610へ0 Aを送ります。電源基板には昇圧・キッカーの充電停止を送り、通常給電はCAN2のPowerOnで維持します。起動ブザーは2 kHzで100 ms鳴らします。[起動時の周辺基板リセット](doc/atlas_bringup.md#起動時の周辺基板リセット) · [検証記録](doc/records/README.md)
 
+IMUは起動時にジャイロZ軸を静止校正します。UART4の `ODOM`（`5`）で校正の進捗と補正後の角速度、`MOUSE`（`4`）でCAN2のマウスセンサー単独の累積変位を確認できます。表示距離は400 CPIでの暫定換算です。[センサーの実装仕様](doc/peripherals.md)
+
 BATT_Vは10 kΩ/1 kΩ分圧（電池電圧はADC端子電圧の11倍）です。BATT_V取得とCM4通信処理は未実装で、機器間の通信条件と未決事項は[specsの設計案](specs/proposals/control_modes.md)で管理します。
 
 CAN、デバッグUART、ブザー、ユーザーSWなどは旧世代と同等にできる部分を同等仕様にする方針です。[ドライバ互換調査](doc/driver_compatibility.md)に、旧ソースだけで実装できる範囲、現行設定との差分、新基板で確認する項目を整理しています。

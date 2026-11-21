@@ -187,7 +187,10 @@ static void odom(void)
         measurement(imu.raw_gyro[i], imu.valid, UINT32_MAX, 6);
     }
     append(" H="); measurement((int)lroundf(imu.temperature_c * 10.0f), imu.valid, UINT32_MAX, 5);
-    append(" Yaw=n/a Odom=n/a");
+    append(" Cal=%u/%4u Bz=", (unsigned)imu.gyro_z_calibrated, (unsigned)imu.gyro_z_calibration_samples);
+    decimal(imu.gyro_z_bias_dps, true, 6, imu.gyro_z_calibrated ? NULL : "--");
+    append(" Gzc=");
+    decimal(imu.gyro_z_corrected_dps, true, 7, imu.gyro_z_calibrated && imu.valid ? NULL : "--");
 }
 
 static void counter(uint32_t value)
@@ -265,10 +268,14 @@ static void kicker(const power_board_status_t *power, uint32_t now)
 
 static void mouse_page(uint32_t now)
 {
-    int16_t dx, dy;
-    uint16_t quality;
-    if (!app_power_features_mouse(now, &dx, &dy, &quality)) { append("CAN mouse=--"); return; }
-    append("CAN X=%+6d Y=%+6d Q=%5u", dx, dy, (unsigned)quality);
+    app_mouse_status_t mouse;
+    bool fresh = app_power_features_mouse(now, &mouse);
+    const char *marker = fresh ? NULL : mouse.seen ? "stale" : "--";
+    append("CAN V=%u", (unsigned)fresh);
+    if (marker) { append(" X=%6s Y=%6s Q=%5s", marker, marker, marker); }
+    else { append(" X=%+6d Y=%+6d Q=%5u", mouse.dx, mouse.dy, (unsigned)mouse.quality); }
+    append(" PX[mm]="); decimal(mouse.x_mm, true, 7, mouse.seen ? NULL : "--");
+    append(" PY[mm]="); decimal(mouse.y_mm, true, 7, mouse.seen ? NULL : "--");
 }
 
 static void uart_raw(void)

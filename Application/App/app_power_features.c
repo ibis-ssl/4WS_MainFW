@@ -14,7 +14,7 @@ static uint32_t key_at, mode_at, armed_at, drive_at, last_kick, warn_at;
 static uint8_t mode, notified;
 static user_switch_t key;
 static bool neutral, press_used, armed, dribbler_active, dribbler_zero_sent, reset_sent;
-static struct { bool seen; uint32_t at; int16_t dx, dy; uint16_t quality; } mouse;
+static app_mouse_status_t mouse;
 static struct { bool seen; uint32_t at; float rps; } dribbler;
 static struct { bool detected; uint32_t at; } ball;
 
@@ -27,6 +27,7 @@ void app_power_features_start(uint32_t now)
     warn_at = now;
     neutral = press_used = armed = dribbler_active = dribbler_zero_sent = reset_sent = false;
     notified = 0;
+    mouse = (app_mouse_status_t){0};
 }
 
 bool app_power_features_accept(board_can_bus_t bus, const board_can_frame_t *frame)
@@ -37,8 +38,14 @@ bool app_power_features_accept(board_can_bus_t bus, const board_can_frame_t *fra
     orion_value_t value;
     if (!orion_telemetry_decode(id, frame->data, frame->length, &value)) { return true; }
     if (id == 0x241U) {
-        mouse.seen = true; mouse.at = frame->received_ms;
-        mouse.dx = (int16_t)value.integer[0]; mouse.dy = (int16_t)value.integer[1]; mouse.quality = (uint16_t)value.integer[2];
+        mouse.seen = true;
+        mouse.received_ms = frame->received_ms;
+        mouse.dx = (int16_t)value.integer[0];
+        mouse.dy = (int16_t)value.integer[1];
+        mouse.quality = (uint16_t)value.integer[2];
+        /* CAN通知ごとに一度だけ加算する。X/Yの符号はOrionのマウス座標に揃える。 */
+        mouse.x_counts -= mouse.dx;
+        mouse.y_counts -= mouse.dy;
     } else if (id == 0x204U) {
         dribbler.seen = true; dribbler.at = frame->received_ms; dribbler.rps = value.value[0];
     } else {
@@ -48,10 +55,14 @@ bool app_power_features_accept(board_can_bus_t bus, const board_can_frame_t *fra
     return true;
 }
 
-bool app_power_features_mouse(uint32_t now, int16_t *dx, int16_t *dy, uint16_t *quality)
+bool app_power_features_mouse(uint32_t now, app_mouse_status_t *out)
 {
-    *dx = mouse.dx; *dy = mouse.dy; *quality = mouse.quality;
-    return mouse.seen && now - mouse.at < TELEMETRY_MS;
+    /* 電源基板で分解能を読戻すまでは、ADNS-3080のリセット値で暫定換算する。 */
+    const float mm_per_count = 25.4f / 400.0f;
+    *out = mouse;
+    out->x_mm = (float)mouse.x_counts * mm_per_count;
+    out->y_mm = (float)mouse.y_counts * mm_per_count;
+    return mouse.seen && now - mouse.received_ms < TELEMETRY_MS;
 }
 
 bool app_power_features_dribbler(uint32_t now, float *rps)

@@ -142,6 +142,41 @@ static void test_imu(void)
     mock_tick += 1001U; imu_process(); imu_get_status(&s); assert(!s.ready && !s.valid);
     uint8_t byte; mock_ipsr=1; assert(!board_imu_spi_read(0x75,&byte,1)); mock_ipsr=0;
 }
+static void imu_gyro_sample(int16_t z, uint32_t interval_ms)
+{
+    mock_tick += interval_ms;
+    registers[0x3A] = 1U;
+    registers[0x47] = (uint8_t)((uint16_t)z >> 8U);
+    registers[0x48] = (uint8_t)z;
+    imu_process();
+}
+static void test_imu_startup_calibration(void)
+{
+    imu_status_t s;
+    imu_init(); imu_process();
+    mock_tick += 100U; imu_process();
+    imu_gyro_sample(-32, 100U);
+    assert(imu_get_status(&s) && s.gyro_z_calibration_samples == 1U);
+    mock_tick += 2U; imu_process();
+    assert(imu_get_status(&s) && s.gyro_z_calibration_samples == 1U);
+    imu_gyro_sample(-32, 101U);
+    assert(imu_get_status(&s) && s.gyro_z_calibration_samples == 1U);
+    imu_gyro_sample(100, 2U);
+    assert(imu_get_status(&s) && s.gyro_z_calibration_samples == 0U);
+    imu_gyro_sample(-500, 2U);
+    assert(imu_get_status(&s) && s.gyro_z_calibration_samples == 0U);
+    for (unsigned int i = 0; i < 999U; ++i) { imu_gyro_sample(i % 2U ? -31 : -33, 2U); }
+    assert(imu_get_status(&s) && s.gyro_z_calibration_samples == 999U && !s.gyro_z_calibrated);
+    imu_gyro_sample(-31, 2U);
+    assert(imu_get_status(&s) && s.gyro_z_calibrated && s.gyro_z_calibration_samples == 1000U);
+    assert(s.gyro_z_bias_dps == -32 * (1000.0f / 32768.0f));
+    imu_gyro_sample(500, 2U);
+    assert(imu_get_status(&s) && s.raw_gyro[2] == 500 && s.gyro_z_calibrated);
+    assert(s.gyro_z_corrected_dps == 532 * (1000.0f / 32768.0f));
+    spi_fail = true; mock_tick += 2U; imu_process();
+    assert(!imu_get_status(&s) && !s.gyro_z_calibrated && s.gyro_z_calibration_samples == 0U);
+    spi_fail = false;
+}
 static void test_oled(void)
 {
     assert(!oled_init()); display_address=0x3D; assert(oled_init());
@@ -158,6 +193,6 @@ static void test_oled(void)
 }
 void test_peripherals(void)
 {
-    test_orion(); test_imu(); test_oled();
+    test_orion(); test_imu(); test_imu_startup_calibration(); test_oled();
     puts("PASS: Orion telemetry, ICM-20602, SH1106 failure/boundary tests");
 }

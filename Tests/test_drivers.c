@@ -451,6 +451,21 @@ static void test_app_periodic(void)
     assert(assert_uart_lines() == 2U);
     HAL_UART_TxCpltCallback(&huart4);
     mock_tick=3204; app_process(); assert(assert_uart_lines() == 1U);
+    HAL_UART_TxCpltCallback(&huart4);
+    *uart_rx = '5'; HAL_UART_RxCpltCallback(&huart4);
+    mock_tick=3304; app_process(); assert(uart_contains("Cal=0/   0 Bz=") && assert_uart_lines() == 2U);
+    HAL_UART_TxCpltCallback(&huart4);
+    *uart_rx = '4'; HAL_UART_RxCpltCallback(&huart4);
+    mock_tick=3404; app_process(); assert(uart_contains("CAN V=0 X=    --") && assert_uart_lines() == 2U);
+    HAL_UART_TxCpltCallback(&huart4);
+    incoming[1][0] = (board_can_frame_t){.id=0x241,.length=6,.data={136,255,50,0,20,0}};
+    rx_position[1] = 0; rx_count[1] = 1;
+    mock_tick=3504; HAL_FDCAN_RxFifo0Callback(&hfdcan2,0); app_process();
+    assert(uart_contains("CAN V=1 X=  -120 Y=   +50 Q=   20"));
+    assert(uart_contains("PX[mm]=   +7.6 PY[mm]=   -3.2") && assert_uart_lines() == 1U);
+    HAL_UART_TxCpltCallback(&huart4);
+    mock_tick=3704; app_process(); assert(uart_contains("CAN V=0 X= stale") && assert_uart_lines() == 1U);
+    assert(uart_contains("PX[mm]=   +7.6 PY[mm]=   -3.2"));
 }
 
 extern uint32_t mock_gpio_low;
@@ -879,10 +894,19 @@ static void test_power_bench(void)
     }
     assert(params == 5);
     board_can_frame_t mouse = {.id = 0x241, .length = 6, .data = {0xfe,0xff,0x34,0x12,0x23,0x01}, .received_ms = mock_tick};
-    int16_t dx, dy; uint16_t quality;
+    app_mouse_status_t odom;
+    assert(!app_power_features_mouse(mock_tick, &odom) && !odom.seen);
+    assert(!app_power_features_accept(BOARD_CAN_1, &mouse));
     assert(app_power_features_accept(BOARD_CAN_2, &mouse));
-    assert(app_power_features_mouse(mock_tick, &dx, &dy, &quality) && dx == -2 && dy == 0x1234 && quality == 0x123);
-    assert(!app_power_features_mouse(mock_tick + 200U, &dx, &dy, &quality));
+    assert(app_power_features_mouse(mock_tick, &odom) && odom.dx == -2 && odom.dy == 0x1234 && odom.quality == 0x123);
+    assert(odom.x_counts == 2 && odom.y_counts == -0x1234);
+    mouse.length = 7;
+    assert(app_power_features_accept(BOARD_CAN_2, &mouse));
+    assert(app_power_features_mouse(mock_tick, &odom) && odom.x_counts == 2 && odom.y_counts == -0x1234);
+    mouse.length = 8;
+    assert(app_power_features_accept(BOARD_CAN_2, &mouse));
+    assert(app_power_features_mouse(mock_tick + 199U, &odom) && odom.x_counts == 4 && odom.y_counts == -2 * 0x1234);
+    assert(!app_power_features_mouse(mock_tick + 200U, &odom) && odom.x_counts == 4 && odom.y_counts == -2 * 0x1234);
     board_can_frame_t flags = {.id=0x244,.length=8,.data={0x18},.received_ms=mock_tick};
     board_can_frame_t cap = {.id=0x216,.length=4,.data={0,0,0xc8,0x42},.received_ms=mock_tick};
     assert(power_board_accept(BOARD_CAN_2, &flags) && power_board_accept(BOARD_CAN_2, &cap));
