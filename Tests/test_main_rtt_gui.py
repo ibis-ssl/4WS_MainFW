@@ -10,9 +10,12 @@ import sys
 import threading
 import time
 import unittest
+from unittest.mock import MagicMock, Mock
 
 sys.path.insert(0, str(Path(__file__).resolve().parents[1] / "Tool"))
 from main_rtt.main_rtt_gui_transport import Command, RttClient, Transmission
+from main_rtt.main_rtt_gui import Console
+from main_rtt.stlink import Probe, parse_probes
 
 
 def word(packet, at):
@@ -35,6 +38,35 @@ class PacketTests(unittest.TestCase):
                          [5000, 32767, -5000, -32767, 0, 0, 1000])
         with self.assertRaises(ValueError):
             Command(mode=5, wheels=((-5.001, 0),) * 4).packet()
+
+
+class ProbeTests(unittest.TestCase):
+    def test_programmer_serial_and_board_names(self):
+        output = """
+        ST-Link Probe 0 :
+           ST-LINK SN  : 1234abcd
+           Board Name  : STLINK-V3MINIE
+        ST-Link Probe 1 :
+           ST-LINK SN  : 5678efab
+           Board Name  : -
+        """
+        self.assertEqual(parse_probes(output), (Probe("1234ABCD", "STLINK-V3MINIE"), Probe("5678EFAB")))
+        self.assertEqual(parse_probes("Error: No ST-LINK detected!"), ())
+
+    def test_auto_connect_only_for_one_probe(self):
+        gui = Console.__new__(Console)
+        gui.probe_text = MagicMock()
+        gui.probe_text.get.return_value = ""
+        gui.probe_select, gui.status, gui.controls, gui.connect = (Mock() for _ in range(4))
+        candidates = (Probe("1234ABCD"), Probe("5678EFAB"))
+        gui.update_probes(candidates, None)
+        gui.probe_select.configure.assert_called_with(values=tuple(p.label for p in candidates))
+        gui.connect.assert_not_called()
+        gui.update_probes((), None)
+        gui.connect.assert_not_called()
+        gui.update_probes(candidates[:1], None)
+        gui.probe_text.set.assert_called_with(candidates[0].label)
+        gui.connect.assert_called_once_with()
 
 
 class FakeMain(socketserver.StreamRequestHandler):

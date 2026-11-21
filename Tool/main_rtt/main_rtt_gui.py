@@ -1,12 +1,16 @@
 """Mainの5方向ボタンと上位指令をTCP RTTチャネルから操作するTk GUI。"""
 
 import argparse
-from queue import Empty
+from functools import partial
+from queue import Empty, SimpleQueue
+import subprocess
+import threading
 import time
 import tkinter as tk
 from tkinter import ttk
 
 from .main_rtt_gui_transport import Command, RttClient, Transmission
+from .stlink import list_probes, open_main_rtt
 
 
 MODES = ("AI上位制御", "手動上位制御", "上位指令デバッグ", "4輪モーター試験", "ドリブラー試験",
@@ -22,8 +26,12 @@ PAD = ((8, "↑", 0, 1, "Up"), (16, "←", 1, 0, "Left"), (1, "●", 1, 1, "Retu
 
 
 class Console:
-    def __init__(self, root, host, port):
+    def __init__(self, root, programmer=None, openocd=None):
         self.root = root
+        self.programmer, self.openocd = programmer, openocd
+        self.probes = {}
+        self.searching = False
+        self.discovery_events = SimpleQueue()
         self.client = None
         self.retiring = None
         self.online = False
@@ -40,8 +48,7 @@ class Console:
         self.input_status = tk.StringVar(value="入力元 —")
         self.mode_text = tk.StringVar(value="SW7 —")
         self.key_text = tk.StringVar(value="BTN 0x00 · 解放")
-        self.host = tk.StringVar(value=host)
-        self.port = tk.StringVar(value=str(port))
+        self.probe_text = tk.StringVar()
         self.command_mode = tk.StringVar(value="3 · 極座標速度")
         self.vision = tk.BooleanVar(value=True)
         self.stop_bit = tk.BooleanVar(value=True)
@@ -59,6 +66,7 @@ class Console:
         root.protocol("WM_DELETE_WINDOW", self.close)
         root.bind("<FocusOut>", self.focus_out, add="+")
         root.after(30, self.poll)
+        root.after_idle(self.discover)
 
     def build(self):
         window = ttk.Frame(self.root, padding=14)
@@ -66,8 +74,11 @@ class Console:
         bar = ttk.Frame(window)
         bar.pack(fill="x", pady=(0, 10))
         ttk.Label(bar, text="4WS Main RTT", style="Heading.TLabel").pack(side="left", padx=(0, 15))
-        ttk.Entry(bar, textvariable=self.host, width=17).pack(side="left", padx=(0, 5))
-        ttk.Entry(bar, textvariable=self.port, width=7).pack(side="left", padx=(0, 8))
+        self.probe_select = ttk.Combobox(bar, textvariable=self.probe_text, width=47, state="readonly")
+        self.probe_select.pack(side="left", padx=(0, 5))
+        self.probe_select.bind("<<ComboboxSelected>>", lambda _: self.controls())
+        self.search_button = ttk.Button(bar, text="再検索", command=self.discover)
+        self.search_button.pack(side="left", padx=(0, 5))
         self.connect_button = ttk.Button(bar, text="接続", command=self.connect)
         self.connect_button.pack(side="left")
         ttk.Label(bar, textvariable=self.status).pack(side="left", padx=10)
@@ -271,28 +282,59 @@ class Console:
         self.send_button.configure(state="normal" if self.online and not self.streaming else "disabled")
         self.stream_button.configure(state="normal" if self.online and not self.streaming else "disabled")
         self.stop_button.configure(state="normal" if self.streaming else "disabled")
+        available = not (self.searching or self.retiring or self.client)
+        self.probe_select.configure(state="readonly" if available and self.probes else "disabled")
+        self.search_button.configure(state="normal" if available else "disabled")
+        connect_allowed = self.client or (available and self.probe_text.get() in self.probes)
         self.connect_button.configure(text="切断" if self.client else "接続",
-                                      state="disabled" if self.retiring else "normal")
+                                      state="normal" if connect_allowed else "disabled")
         allowed = self.online and self.mode is not None and 0 <= self.mode <= 9
         operations = OPERATIONS.get(0 if self.mode in (0, 1, 2) else 5 if self.mode == 6 else self.mode, {})
         for bit, (widget, arrow) in self.pad_buttons.items():
             widget.configure(text=f"{arrow}\n{operations.get(bit, '—')}", state="normal" if allowed else "disabled")
 
+    def discover(self):
+        if self.searching or self.client or self.retiring:
+            return
+        self.searching = True
+        self.status.set("ST-Linkを検索中")
+        self.controls()
+
+        def search():
+            try:
+                probes = list_probes(self.programmer)
+                self.discovery_events.put((probes, None))
+            except (OSError, subprocess.TimeoutExpired) as error:
+                self.discovery_events.put(((), str(error)))
+
+        threading.Thread(target=search, name="ST-Link discovery", daemon=True).start()
+
+    def update_probes(self, probes, error):
+        self.searching = False
+        selected = self.probe_text.get()
+        self.probes = {probe.label: probe for probe in probes}
+        self.probe_select.configure(values=tuple(self.probes))
+        if len(probes) == 1:
+            self.probe_text.set(probes[0].label)
+            self.connect()
+            return
+        self.probe_text.set(selected if selected in self.probes else "")
+        self.status.set("検索エラー" if error else "ST-Linkを選択" if probes else "ST-Linkが見つかりません")
+        if error:
+            self.write_log(error)
+        self.controls()
+
     def connect(self):
-        if self.retiring:
+        if self.retiring or self.searching:
             return
         if self.client:
             self.disconnect()
             return
-        try:
-            port = int(self.port.get())
-            if not 1 <= port <= 65535:
-                raise ValueError
-        except ValueError:
-            self.status.set("ポート番号が無効です")
+        probe = self.probes.get(self.probe_text.get())
+        if probe is None:
             return
         self.once = 0
-        self.client = RttClient(self.host.get().strip(), port)
+        self.client = RttClient(connector=partial(open_main_rtt, probe.serial, openocd=self.openocd))
         self.status.set("接続確認中")
         self.refresh()
         self.controls()
@@ -323,6 +365,10 @@ class Console:
         if self.retiring and not self.retiring.thread.is_alive():
             self.retiring = None
             self.controls()
+        try:
+            self.update_probes(*self.discovery_events.get_nowait())
+        except Empty:
+            pass
         while self.client:
             try:
                 event, data = self.client.events.get_nowait()
@@ -365,11 +411,11 @@ class Console:
 
 def main():
     parser = argparse.ArgumentParser(description=__doc__)
-    parser.add_argument("--host", default="127.0.0.1")
-    parser.add_argument("--port", type=int, default=19030)
+    parser.add_argument("--programmer", help="STM32_Programmer_CLIの実行ファイル")
+    parser.add_argument("--openocd", help="OpenOCDの実行ファイル")
     args = parser.parse_args()
     root = tk.Tk()
-    Console(root, args.host, args.port)
+    Console(root, args.programmer, args.openocd)
     root.mainloop()
 
 

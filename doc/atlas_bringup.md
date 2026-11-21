@@ -75,11 +75,13 @@ openocd -c 'set MAIN_STLINK_SERIAL STLINK_SERIAL' -f ./Tool/openocd/openocd_main
 
 ### RTT GUI
 
-RTT対応のMain FWと、上記のOpenOCDを起動した状態で実行する。GUIはTkを含むPythonを使う。デフォルトのTCP接続先は `127.0.0.1:19030`。RTTチャネル0へ接続するクライアントは1つにする。
+RTT対応のMain FWを動かし、MainのST-Linkを接続して起動する。GUIはTkを含むPythonを使う。STM32CubeProgrammerでプローブを列挙し、1台なら自動接続する。複数台ならボード名とシリアル番号を見て選び、「接続」を押す。起動後に配線を変えた場合は「再検索」を押す。
 
 ```powershell
 uv run main-rtt-gui
 ```
+
+GUIが選んだST-Link専用にOpenOCDを起動し、一時的なローカルポートを使ってMainのRTT応答を確認する。切断・終了時はGUIが起動したOpenOCDを終了する。ログは `build/hardware/main-rtt-openocd-*.log` に保存される。前節の手動OpenOCDはRTTスクリプト向けで、GUIで接続するときは同じST-Linkをほかのクライアントから解放しておく。
 
 - SW7は実機で切り替える。GUIは実機のコードと方向ごとの機能を表示する。方向ボタンをクリックして押下・保持・解放するか、方向パッドにフォーカスして矢印・Enterで操作する。RTTからの試験操作にも既存のモード・帰還・Fault条件を適用する。
 - 上位指令は極座標速度（種別3）と各輪速度・操舵角（種別5）を選択できる。並進速度は0～5 m/s、各輪周速度は±5 m/s。進行方向と目標方位は±360°で入力し、目標方位は共通パケットの±180°範囲へ折り返す。送信停止中はスライダを変更しても指令は送らない。連続送信中は次回送信から値とレートに反映し、直近でMainが受理した指令も表示する。

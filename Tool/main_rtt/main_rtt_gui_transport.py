@@ -83,13 +83,13 @@ class Transmission:
 class RttClient:
     """最新の入力だけを保持し、未応答の送信を最大4行に制限する。"""
 
-    def __init__(self, host, port):
-        self.host, self.port = host, port
+    def __init__(self, host=None, port=None, *, connector=None):
+        self.connector = connector or (lambda _: socket.create_connection((host, port), timeout=1))
         self.events = SimpleQueue()
         self.state = Transmission()
         self.lock = threading.Lock()
         self.closing = threading.Event()
-        self.thread = threading.Thread(target=self.run, name="Main RTT", daemon=True)
+        self.thread = threading.Thread(target=self.run, name="Main RTT", daemon=False)
         self.thread.start()
 
     def update(self, state):
@@ -103,12 +103,13 @@ class RttClient:
 
     def run(self):
         try:
-            with socket.create_connection((self.host, self.port), timeout=1) as link:
+            with self.connector(self.closing) as link:
                 link.setsockopt(socket.IPPROTO_TCP, socket.TCP_NODELAY, 1)
                 link.settimeout(.05)
                 self.exchange(link)
         except (OSError, ValueError, KeyError) as error:
-            self.events.put(("error", str(error)))
+            if not self.closing.is_set():
+                self.events.put(("error", str(error)))
         finally:
             self.events.put(("closed", None))
 
@@ -133,7 +134,7 @@ class RttClient:
         try:
             while not self.closing.is_set():
                 now = time.monotonic()
-                if pending and now - pending[0][1] > .35:
+                if pending and now - pending[0][1] > (.35 if active else 2):
                     raise TimeoutError("Mainからの応答が途絶しました")
                 with self.lock:
                     state = self.state
