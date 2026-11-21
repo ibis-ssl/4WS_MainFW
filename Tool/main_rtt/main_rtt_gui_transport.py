@@ -12,14 +12,16 @@ import time
 
 MANUAL_MODE = 6
 MAX_TRANSLATION = 5.0
+DEFAULT_MANUAL_LIMIT = .10
+MIN_MANUAL_LIMIT = .01
 MAX_OMEGA = 10.0
 MANUAL_GUI_TIMEOUT = .15
 
 
-def limit_translation(vx, vy):
+def limit_translation(vx, vy, limit=MAX_TRANSLATION):
     magnitude = math.hypot(vx, vy)
-    if magnitude > MAX_TRANSLATION:
-        scale = MAX_TRANSLATION / magnitude
+    if magnitude > limit:
+        scale = limit / magnitude
         return vx * scale, vy * scale
     return vx, vy
 
@@ -44,6 +46,7 @@ class Command:
     omega: float = 0
     world: bool = False
     use_heading: bool = False
+    manual_limit: float = DEFAULT_MANUAL_LIMIT
 
     def packet(self):
         data = bytearray(64)
@@ -87,11 +90,14 @@ class Command:
             if (not math.isfinite(magnitude) or magnitude > MAX_TRANSLATION + 1e-9 or
                     not math.isfinite(self.omega) or abs(self.omega) > MAX_OMEGA or self.kick or self.dribble):
                 raise ValueError("手動指令の並進・旋回または補機出力が範囲外です")
+            if not MIN_MANUAL_LIMIT <= self.manual_limit <= MAX_TRANSLATION:
+                raise ValueError("手動操作の速度上限は0.01～5.00 m/sです")
             vx, vy = round(self.vx * 1000), round(self.vy * 1000)
             if vx * vx + vy * vy > 25_000_000:
                 vx, vy = math.trunc(self.vx * 1000), math.trunc(self.vy * 1000)
             struct.pack_into(">3H", data, 24, vx + 32767, vy + 32767, round(self.omega * 1000) + 32767)
             data[30] = int(self.world) | (2 if self.use_heading else 0)
+            struct.pack_into(">H", data, 38, round(self.manual_limit * 1000))
         else:
             raise ValueError("コマンド種別が未対応です")
         return bytes(data)

@@ -13,7 +13,8 @@ from tkinter import ttk
 from ui_shared.velocity_pad import VelocityPad
 
 from .main_rtt_gui_transport import (
-    Command, MANUAL_MODE, MAX_OMEGA, MAX_TRANSLATION, RttClient, Transmission, limit_translation,
+    Command, DEFAULT_MANUAL_LIMIT, MANUAL_MODE, MAX_OMEGA, MAX_TRANSLATION, MIN_MANUAL_LIMIT,
+    RttClient, Transmission, limit_translation,
 )
 from .stlink import list_probes, open_main_rtt
 
@@ -28,6 +29,13 @@ OPERATIONS = {
 }
 PAD = ((8, "↑", 0, 1, "Up"), (16, "←", 1, 0, "Left"), (1, "●", 1, 1, "Return"),
        (4, "→", 1, 2, "Right"), (2, "↓", 2, 1, "Down"))
+MANUAL_REASONS = {
+    "STOP": "停止指令", "SW7": "SW7の切替", "BUTTON": "ボタン入力", "RTT": "RTT指令の途絶・切替",
+    "POWER": "給電状態または電源情報の異常", "FEEDBACK": "操舵・車輪帰還または校正状態の異常",
+    "FAULT": "基板またはCANのFault", "LOOP": "Main制御ループの遅延", "CAN_TX": "CAN送信失敗",
+    "ANGLE": "許容範囲に舵角候補なし", "MOVING": "開始時に車輪が停止していない",
+    "FW_UPDATE": "周辺基板FW更新", "BOARD_RESET": "周辺基板リセット",
+}
 
 
 class Console:
@@ -43,6 +51,7 @@ class Console:
         self.mode = None
         self.previous_command_mode = 3
         self.manual_status = None
+        self.manual_limit_supported = False
         self.manual_yaw = 0.0
         self.streaming = self.buttons_active = False
         self.once = self.key = 0
@@ -183,9 +192,10 @@ class Console:
     def build_manual(self):
         ttk.Label(self.manual, text="上 +vx、左 +vy。離すと保持、右クリックで並進ゼロ").grid(
             row=0, column=0, columnspan=2, sticky="w", pady=(6, 2))
-        self.velocity_pad = VelocityPad(self.manual, self.mouse_velocity, max_speed=1.0, height=128)
+        self.velocity_pad = VelocityPad(self.manual, self.mouse_velocity, max_speed=DEFAULT_MANUAL_LIMIT, height=128)
         self.velocity_pad.grid(row=1, column=0, columnspan=2, sticky="ew")
-        self.slider(self.manual, "pad_max", "パッド外周速度", .1, MAX_TRANSLATION, .1, 1, "m/s", 2, 0)
+        self.slider(self.manual, "pad_max", "パッド外周速度", MIN_MANUAL_LIMIT, MAX_TRANSLATION, .01,
+                    DEFAULT_MANUAL_LIMIT, "m/s", 2, 0)
         inputs = ttk.Combobox(self.manual, textvariable=self.manual_input, values=("成分 (vx, vy)", "速さ・方向"),
                               state="readonly", width=14)
         inputs.grid(row=2, column=1, padx=4, sticky="ew")
@@ -217,6 +227,11 @@ class Console:
         self.arm = ttk.Checkbutton(self.manual, text="駆動許可", variable=self.manual_enable, command=self.refresh)
         self.arm.grid(row=6, column=0, sticky="w", padx=4)
         ttk.Button(self.manual, text="ゼロ指令", command=self.manual_zero).grid(row=6, column=1, sticky="e", padx=4)
+        cap = ttk.Frame(self.manual)
+        cap.grid(row=7, column=0, columnspan=2, sticky="ew")
+        cap.columnconfigure(0, weight=1)
+        self.slider(cap, "manual_limit", "速度上限（並進・各輪）", MIN_MANUAL_LIMIT, MAX_TRANSLATION, .01,
+                    DEFAULT_MANUAL_LIMIT, "m/s", 0, 0)
 
     def slider(self, parent, key, title, low, high, step, default, unit, row, col):
         frame = ttk.Frame(parent, padding=(4, 4))
@@ -248,7 +263,7 @@ class Console:
         mode = int(self.command_mode.get()[0])
         if MANUAL_MODE in (mode, self.previous_command_mode) and mode != self.previous_command_mode:
             self.streaming = False
-            self.manual_enable.set(False)
+            self.clear_manual_permission("指令種別の切替")
         self.previous_command_mode = mode
         for key, view in ((3, self.polar), (5, self.wheels), (MANUAL_MODE, self.manual)):
             if key == mode:
@@ -314,15 +329,18 @@ class Console:
         mode = int(self.command_mode.get()[0])
         if mode == MANUAL_MODE:
             vx, vy = self.manual_velocity()
-            if self.velocity_pad.max_speed != self.read("pad_max"):
-                self.velocity_pad.set_max_speed(self.read("pad_max"))
+            limit = self.read("manual_limit")
+            vx, vy = limit_translation(vx, vy, limit)
+            pad_speed = min(self.read("pad_max"), limit)
+            if self.velocity_pad.max_speed != pad_speed:
+                self.velocity_pad.set_max_speed(pad_speed)
             self.velocity_pad.set_velocity(vx, vy)
             heading = self.manual_yaw_mode.get() == "姿勢角"
             command = Command(mode=mode, vx=vx, vy=vy, heading=self.read("manual_heading"),
                               omega=0 if heading else self.read("omega"), world=self.manual_frame.get() == "world",
-                              use_heading=heading, vision=False, stop=not self.manual_enable.get())
+                              use_heading=heading, vision=False, stop=not self.manual_enable.get(), manual_limit=limit)
             yaw = f"HEAD {command.heading:+.1f}°" if heading else f"ω {command.omega:+.3f} rad/s"
-            target = f"{self.manual_frame.get()}  vx {vx:+.3f}  vy {vy:+.3f} m/s  {yaw}"
+            target = f"{self.manual_frame.get()}  vx {vx:+.3f}  vy {vy:+.3f} m/s  {yaw}  上限 {limit:.2f} m/s"
         else:
             command = Command(mode=mode, speed=self.read("speed"), direction=self.read("direction"), heading=self.read("heading"),
                 wheels=tuple((self.read(f"v{i}"), self.read(f"a{i}")) for i in range(4)), vision=self.vision.get(),
@@ -383,12 +401,17 @@ class Console:
             if self.key:
                 self.release_remote()
             if self.manual_enable.get():
-                self.set_stream(False)
+                self.set_stream(False, "ウィンドウからフォーカスが外れた")
 
-    def set_stream(self, active):
+    def clear_manual_permission(self, reason):
+        if self.manual_enable.get():
+            self.manual_enable.set(False)
+            self.write_log(f"駆動許可を解除 · {reason}")
+
+    def set_stream(self, active, reason="送信停止"):
         if not active or self.online:
             if self.previous_command_mode == MANUAL_MODE:
-                self.manual_enable.set(False)
+                self.clear_manual_permission(reason)
                 if not active and self.streaming and self.online:
                     self.once += 1
             self.streaming = active
@@ -403,12 +426,13 @@ class Console:
 
     def controls(self):
         manual = self.previous_command_mode == MANUAL_MODE
-        manual_available = self.mode == 2 and self.manual_status is not None
+        manual_available = self.mode == 2 and self.manual_limit_supported
         can_send = self.online and not self.streaming
         self.send_button.configure(state="normal" if can_send and not manual else "disabled")
         self.stream_button.configure(state="normal" if can_send and (not manual or manual_available) else "disabled")
         self.stop_button.configure(state="normal" if self.streaming else "disabled")
-        can_arm = manual and self.online and self.streaming and self.mode == 2 and self.manual_status in ("READY", "ACTIVE")
+        can_arm = (manual and self.online and self.streaming and manual_available
+                   and self.manual_status in ("READY", "ACTIVE"))
         self.arm.configure(state="normal" if can_arm else "disabled")
         available = not (self.searching or self.retiring or self.client)
         self.probe_select.configure(state="readonly" if available and self.probes else "disabled")
@@ -474,8 +498,9 @@ class Console:
         self.client = None
         self.mode = None
         self.manual_status = None
+        self.manual_limit_supported = False
         self.manual_yaw = 0.0
-        self.manual_enable.set(False)
+        self.clear_manual_permission("RTT切断")
         self.online = self.streaming = False
         self.release_remote()
         self.status.set("接続エラー" if error else "未接続")
@@ -513,7 +538,7 @@ class Console:
             elif event == "mode":
                 self.mode = data
                 if self.previous_command_mode == MANUAL_MODE and self.streaming and data != 2:
-                    self.set_stream(False)
+                    self.set_stream(False, "SW7の切替")
                 self.release_remote()
                 name = MODES[data] if 0 <= data <= 9 else "予約／無効"
                 self.mode_text.set(f"SW7 {data} · {name}")
@@ -521,13 +546,19 @@ class Console:
             elif event == "status":
                 info, count = data
                 self.manual_status = info.get("manual")
+                self.manual_limit_supported = "limit" in info
                 self.manual_yaw = math.degrees(int(info.get("yaw", "0")) * .001)
-                if self.manual_enable.get() and self.manual_status not in ("READY", "ACTIVE"):
-                    self.manual_enable.set(False)
+                reason = MANUAL_REASONS.get(info.get("reason"))
+                if self.manual_enable.get() and (self.manual_status not in ("READY", "ACTIVE") or not self.manual_limit_supported):
+                    self.clear_manual_permission(reason or "Mainが駆動許可待ち／駆動中の状態を解除")
                     self.refresh()
                 suffix = ""
                 if self.previous_command_mode == MANUAL_MODE:
                     state = {"WAIT": "待機", "READY": "駆動許可待ち", "ACTIVE": "駆動中"}.get(self.manual_status, "FW未対応")
+                    if not self.manual_limit_supported:
+                        state = "速度上限対応FWが必要"
+                    elif self.manual_status == "WAIT" and reason:
+                        state = f"{state}（{reason}）"
                     suffix = f" · 手動 {state} · 姿勢 {self.manual_yaw:+.1f}°"
                 self.input_status.set(f"入力元 {info['src']} · RTT {info['hz']} Hz / CM4 {info['cm4']} Hz · 送信 {count}{suffix}")
                 self.controls()
@@ -538,7 +569,7 @@ class Console:
                 self.write_log(data)
             elif event == "manual_expired":
                 if self.previous_command_mode == MANUAL_MODE:
-                    self.set_stream(False)
+                    self.set_stream(False, "GUI応答の途絶")
                 self.write_log("GUI応答が途絶したため手動指令を停止")
             elif event == "sent":
                 self.last_sent.set(f"直近受理 {data}")

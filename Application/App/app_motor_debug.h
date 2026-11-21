@@ -23,13 +23,14 @@ void app_motor_debug_latch_fault(void);
 void app_motor_debug_process(uint32_t now, uint8_t selected, user_switch_t key, bool remote_button);
 motor_debug_state_t app_motor_debug_status(void);
 const char *app_motor_manual_status(void);
+const char *app_motor_manual_reason(void);
 int app_motor_manual_yaw_mrad(void);
 
 /* UART診断用の最新値。受信済み、鮮度、軸状態で数値の有効性を判定する。 */
 typedef struct {
     uint32_t drive_age_ms, steer_age_ms, cal_age_ms;
     uint32_t drive_interval_ms, steer_interval_ms;
-    int16_t drive_rpm, drive_raw_current, drive_command_ma;
+    int16_t drive_rpm, drive_raw_current, drive_command_ma, drive_target_rpm;
     int16_t steer_angle_mrad, steer_target_mrad;
     int16_t steer_initial_mrad, steer_lower_mrad, steer_upper_mrad;
     uint16_t steer_current_ma;

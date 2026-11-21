@@ -13,7 +13,7 @@ import unittest
 from unittest.mock import MagicMock, Mock
 
 sys.path.insert(0, str(Path(__file__).resolve().parents[1] / "Tool"))
-from main_rtt.main_rtt_gui_transport import Command, RttClient, Transmission
+from main_rtt.main_rtt_gui_transport import Command, RttClient, Transmission, limit_translation
 from main_rtt.main_rtt_gui import Console
 from main_rtt.stlink import Probe, parse_probes
 
@@ -45,10 +45,17 @@ class PacketTests(unittest.TestCase):
         packet = command.packet()
         self.assertEqual((packet[22], packet[23], packet[30]), (8, 6, 3))
         self.assertEqual(tuple(word(packet, offset) for offset in (24, 26, 28)), (-3000, 4000, 10000))
+        self.assertEqual(struct.unpack_from(">H", packet, 38)[0], 100)
+        packet_10 = replace(command, manual_limit=.01).packet()
+        self.assertEqual(struct.unpack_from(">H", packet_10, 38)[0], 10)
+        vx, vy = limit_translation(-3, 4, .10)
+        self.assertAlmostEqual(vx, -.06)
+        self.assertAlmostEqual(vy, .08)
         self.assertAlmostEqual(word(packet, 8) / 32767 * 180, 90, delta=.01)
         diagonal = Command(mode=6, vx=5 / math.sqrt(2), vy=5 / math.sqrt(2)).packet()
         self.assertLessEqual(math.hypot(word(diagonal, 24), word(diagonal, 26)), 5000)
-        for invalid in (replace(command, vy=4.001), replace(command, omega=-10.001), replace(command, kick=5)):
+        for invalid in (replace(command, vy=4.001), replace(command, omega=-10.001), replace(command, kick=5),
+                        replace(command, manual_limit=.009), replace(command, manual_limit=5.01)):
             with self.assertRaises(ValueError):
                 invalid.packet()
 

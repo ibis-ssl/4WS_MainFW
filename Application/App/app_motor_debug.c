@@ -64,6 +64,7 @@ static bool raw_mode, mode_active, neutral_seen;
 static bool fault, fault_handled, interrupted, rtt_motion, remote_button_motion;
 static bool manual_armed, manual_active;
 static float manual_yaw;
+static const char *manual_reason = "NONE";
 static uint8_t init_waiting, init_observed;
 static uint8_t stop_repeats[BOARD_CAN_COUNT];
 static uint32_t mode_at, input_at, motion_at, last_process, last_state, last_angle, last_drive_cycle, last_stop;
@@ -542,6 +543,12 @@ static bool manual_targets(const upper_input_t *input, float dt)
     }
     manual_yaw = remainderf(manual_yaw + dt * yaw_numerator / yaw_denominator, 6.283185307f);
     float vx = input->manual_vx_mm_s * 0.001f, vy = input->manual_vy_mm_s * 0.001f;
+    float limit = input->manual_limit_mm_s * 0.001f;
+    float translation = hypotf(vx, vy);
+    if (translation > limit) {
+        vx *= limit / translation;
+        vy *= limit / translation;
+    }
     if (input->manual_world) {
         float c = cosf(manual_yaw), s = sinf(manual_yaw);
         float forward = c * vx + s * vy;
@@ -555,7 +562,8 @@ static bool manual_targets(const upper_input_t *input, float dt)
             copysignf(fminf(10.0f, sqrtf(2.0f * 50.26548f * fabsf(error))), error);
     }
 
-    float peak = 5.0f * rpm_per_mps;
+    float rpm_limit = limit * rpm_per_mps;
+    float peak = rpm_limit;
     for (unsigned int i = 0; i < WHEEL_COUNT; ++i) {
         steer_range_t *range = &steering[i / 2U].range[i % 2U];
         float x = vx - omega * manual_y[i], y = vy + omega * manual_x[i];
@@ -583,9 +591,11 @@ static bool manual_targets(const upper_input_t *input, float dt)
         peak = fmaxf(peak, rpm);
         targets[i] = sign * rpm * fmaxf(0.0f, cosf(range->target_mrad * 0.001f - angles[i]));
     }
-    float scale = 5.0f * rpm_per_mps / peak;
+    float scale = rpm_limit / peak;
     for (unsigned int i = 0; i < WHEEL_COUNT; ++i) {
-        wheels[i].manual_rpm += clamp(targets[i] * scale - wheels[i].manual_rpm, drive_default.ramp * dt);
+        float next = wheels[i].manual_rpm + clamp(targets[i] * scale - wheels[i].manual_rpm, drive_default.ramp * dt);
+        /* 上限を下げた周期から適用する。加減速ランプ中も新しい上限を守る。 */
+        wheels[i].manual_rpm = clamp(next, rpm_limit);
     }
     return true;
 }
@@ -614,6 +624,8 @@ motor_debug_status_t app_motor_debug_snapshot(uint32_t now)
             .steer_interval_ms = board->seen ? board->feedback_interval_ms : UINT32_MAX,
             .drive_rpm = wheel->feedback.rpm, .drive_raw_current = wheel->feedback.raw_current,
             .drive_command_ma = wheel->command_ma,
+            .drive_target_rpm = motion == MOTOR_DEBUG_DRIVE ?
+                (int16_t)lroundf(manual_active ? wheel->manual_rpm : ramped_rpm) : 0,
             .steer_angle_mrad = board->axes[axis].angle_mrad, .steer_current_ma = board->axes[axis].current_ma,
             .steer_target_mrad = (int16_t)lroundf(board->range[axis].target_mrad),
             .steer_initial_mrad = board->calibration[axis].initial_phase_mrad,
@@ -714,6 +726,7 @@ void app_motor_debug_rtt_command(const char *command, uint32_t now)
         return;
     }
     if (strcmp(command, "stop") == 0) {
+        if (manual_active || manual_armed) { manual_reason = "STOP"; }
         if (motion != MOTOR_DEBUG_OFF) { begin_stop(now); }
         manual_armed = false;
         board_debug_rtt_write("OK stop\n");
@@ -755,14 +768,16 @@ static bool motion_released(user_switch_t key, uint32_t now)
 static void process_manual(uint32_t now, const upper_input_t *input)
 {
     if (input->stop) {
-        if (manual_active) { begin_stop(now); send_stops(now); }
+        if (manual_active) { manual_reason = "STOP"; begin_stop(now); send_stops(now); }
         else if (motion_ready(MOTOR_DEBUG_DRIVE, now, true)) { manual_armed = true; }
         return;
     }
     if (!manual_active) {
-        if (!manual_armed || !motion_ready(MOTOR_DEBUG_DRIVE, now, true)) { manual_armed = false; return; }
+        if (!manual_armed) { return; }
+        if (!motion_ready(MOTOR_DEBUG_DRIVE, now, true)) { manual_reason = "MOVING"; manual_armed = false; return; }
         begin_motion(MOTOR_DEBUG_DRIVE, USER_SWITCH_NONE, now);
         manual_active = true;
+        manual_reason = "NONE";
         manual_yaw = 0.0f;
         for (unsigned int i = 0; i < WHEEL_COUNT; ++i) {
             steering_t *board = &steering[i / 2U];
@@ -775,7 +790,11 @@ static void process_manual(uint32_t now, const upper_input_t *input)
     if (elapsed == 0U) { return; }
     last_drive_cycle = cycle;
     float dt = (float)elapsed / (float)APP_CONTROL_FREQUENCY_HZ;
-    if (!manual_targets(input, dt) || !send_steering(now) || !send_drive(now, elapsed)) {
+    const char *reason = NULL;
+    if (!manual_targets(input, dt)) { reason = "ANGLE"; }
+    else if (!send_steering(now) || !send_drive(now, elapsed)) { reason = "CAN_TX"; }
+    if (reason != NULL) {
+        manual_reason = reason;
         begin_stop(now);
         send_stops(now);
     }
@@ -786,6 +805,8 @@ const char *app_motor_manual_status(void)
     return manual_active ? "ACTIVE" : manual_armed ? "READY" : "WAIT";
 }
 
+const char *app_motor_manual_reason(void) { return manual_reason; }
+
 int app_motor_manual_yaw_mrad(void)
 {
     return manual_active ? (int)lroundf(manual_yaw * 1000.0f) : 0;
@@ -795,6 +816,7 @@ void app_motor_debug_process(uint32_t now, uint8_t selected, user_switch_t key, 
 {
     if (remote_button_motion && !remote_button) { begin_stop(now); }
     if (app_steer_update_locked() || app_power_update_locked()) {
+        if (manual_active || manual_armed) { manual_reason = "FW_UPDATE"; }
         if (manual_active) { begin_stop(now); send_stops(now); }
         manual_armed = false;
         neutral_seen = false;
@@ -802,6 +824,7 @@ void app_motor_debug_process(uint32_t now, uint8_t selected, user_switch_t key, 
         return;
     }
     if (app_board_reset_status() != BOARD_RESET_READY) {
+        if (manual_active || manual_armed) { manual_reason = "BOARD_RESET"; }
         if (manual_active) { begin_stop(now); send_stops(now); }
         manual_armed = false;
         return;
@@ -820,21 +843,29 @@ void app_motor_debug_process(uint32_t now, uint8_t selected, user_switch_t key, 
         board_can_stats_t stats;
         if (board_can_get_stats((board_can_bus_t)bus, &stats) && stats.bus_off_events != 0U) { fault = true; }
     }
-    if (fault && !fault_handled) { fault_handled = true; begin_stop(now); }
+    if (fault && !fault_handled) {
+        if (manual_active || manual_armed) { manual_reason = "FAULT"; }
+        fault_handled = true;
+        begin_stop(now);
+    }
 
     if (key != raw_key) { raw_key = key; input_at = now; }
 
     upper_input_t upper = selected == MANUAL_MODE_CODE ? app_upper_input_read(now) : (upper_input_t){0};
-    bool manual_allowed = selected == MANUAL_MODE_CODE && !expired && !fault &&
-        key == USER_SWITCH_NONE && !fresh(now, input_at, DEBOUNCE_MS) &&
-        upper.source == UPPER_RTT && upper.mode == UPPER_RTT_MANUAL && upper.rtt.age_ms < MANUAL_LEASE_MS &&
-        power_board_battery_fresh(now) && power_board_supply_on() &&
-        steering[0].range_step == RANGE_READ_COUNT && steering[1].range_step == RANGE_READ_COUNT &&
-        motion_ready(MOTOR_DEBUG_DRIVE, now, false);
-    if (!manual_allowed || (manual_active && interrupted)) {
+    const char *manual_block = NULL;
+    if (selected != MANUAL_MODE_CODE) { manual_block = "SW7"; }
+    else if (expired) { manual_block = "LOOP"; }
+    else if (fault) { manual_block = "FAULT"; }
+    else if (key != USER_SWITCH_NONE || fresh(now, input_at, DEBOUNCE_MS)) { manual_block = "BUTTON"; }
+    else if (upper.source != UPPER_RTT || upper.mode != UPPER_RTT_MANUAL || upper.rtt.age_ms >= MANUAL_LEASE_MS) {
+        manual_block = "RTT";
+    } else if (!power_board_battery_fresh(now) || !power_board_supply_on()) { manual_block = "POWER"; }
+    else if (steering[0].range_step != RANGE_READ_COUNT || steering[1].range_step != RANGE_READ_COUNT ||
+             (manual_active && interrupted) || !motion_ready(MOTOR_DEBUG_DRIVE, now, false)) { manual_block = "FEEDBACK"; }
+    if (manual_block != NULL) {
+        if (manual_active || manual_armed) { manual_reason = manual_block; }
         if (manual_active) { begin_stop(now); }
         manual_armed = false;
-        manual_allowed = false;
     }
 
     if (motion != MOTOR_DEBUG_OFF) {
@@ -864,7 +895,7 @@ void app_motor_debug_process(uint32_t now, uint8_t selected, user_switch_t key, 
     if (motion == MOTOR_DEBUG_OFF && (mode_active || selected <= 2U || selected == 8U)) {
         read_ranges(now);
     }
-    if (manual_allowed && (manual_active || motion == MOTOR_DEBUG_OFF)) {
+    if (manual_block == NULL && (manual_active || motion == MOTOR_DEBUG_OFF)) {
         process_manual(now, &upper);
         return;
     }
