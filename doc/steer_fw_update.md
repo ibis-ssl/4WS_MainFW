@@ -15,8 +15,8 @@ CAN1の `0x290` とCAN2の `0x292` はDLC 4で、M0／M1の温度を符号付き
 Mainの[RTTサーバー](atlas_bringup.md#mainのrtt)を起動し、プロジェクトルートで実行する。
 
 ```powershell
-python ./Script/main_debug_rtt.py temperature
-python ./Script/main_debug_rtt.py --log ./build/hardware/steer-update-id0.jsonl steer-update --board 0 ../G474_SWCLDvier/build/Release/G474_SWCLDvier.bin
+uv run main-debug-rtt temperature
+uv run main-debug-rtt --log ./build/hardware/steer-update-id0.jsonl steer-update --board 0 ../G474_SWCLDvier/build/Release/G474_SWCLDvier.bin
 ```
 
 対象の電源・CAN配線・ビルド構成を確認し、ボタンを離して、他のCAN更新ツールを終了する。入力はV4用のアプリBIN。PCとMainの両方がベクター、識別子、サイズを検査し、Mainは最大96 KiBの全データをRAMに揃えてCRC32を照合してからCAN転送を始める。このバッファを含むReleaseの静的RAM使用量は約113 KiB。

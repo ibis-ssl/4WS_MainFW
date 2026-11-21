@@ -11,8 +11,8 @@ import threading
 import time
 import unittest
 
-sys.path.insert(0, str(Path(__file__).resolve().parents[1] / "Script"))
-from main_rtt_gui_transport import Command, RttClient, Transmission
+sys.path.insert(0, str(Path(__file__).resolve().parents[1] / "Tool"))
+from main_rtt.main_rtt_gui_transport import Command, RttClient, Transmission
 
 
 def word(packet, at):

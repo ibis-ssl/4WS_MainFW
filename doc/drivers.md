@@ -161,9 +161,9 @@ TIM6、DMAの割当・ハンドル連携・NVIC・IRQ入口・HALコールバッ
 ホスト検証は実際のドライバソースをHALモックとリンクして実行する。
 
 ```powershell
-python ./Script/test_drivers.py
+uv run ./Script/test_drivers.py
 # ホスト用コンパイラーを明示する場合
-python ./Script/test_drivers.py --cc "C:/Program Files/LLVM/bin/clang.exe"
+uv run ./Script/test_drivers.py --cc "C:/Program Files/LLVM/bin/clang.exe"
 ```
 
 CANの2バス独立性・送信順序・20フレーム満杯・HAL失敗後再試行・受信形式検証、UARTのDMAバッファ寿命・容量制限・RX満杯・エラー復帰、ADCの未取得／更新停止／異常、SWの全境界、全1～20000 Hzの周波数計算、タイマーAPB分周、時刻周回時のブザー停止、電源バイト列と片側送信受理を確認する。生成コードとのHAL API整合はSTM32向けDebug／Releaseビルドで確認する。

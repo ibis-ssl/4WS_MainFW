@@ -9,7 +9,24 @@ git status --short --branch
 git submodule status --recursive
 ```
 
-変更対象と既存差分を確認し、[実装・検証計画](implementation_plan.md)と関係する仕様を参照します。実機試験の前に、構成・対象基板・確認内容・ログの保存先を決めます。ツールの入口と引数は[スクリプト一覧](../Script/README.md)にまとめています。
+変更対象と既存差分を確認し、[実装・検証計画](implementation_plan.md)と関係する仕様を参照します。実機試験の前に、構成・対象基板・確認内容・ログの保存先を決めます。入口と引数は[開発スクリプト](../Script/README.md)と[PCツール](../Tool/README.md)を参照してください。
+
+## PCツールの開発基準
+
+ステア基板FWの `Tool/README.md`、`Script/README.md`、`doc/guides/development.md` の分類をMainに適用します。
+
+- `Script/` にはFWのビルド・書き込み・更新と開発検証の入口を置きます。FWの更新経路はGUIモジュールに依存させません。
+- `Tool/` にはGUI、個別診断、解析、OpenOCD接続設定を置きます。GUIと通信・パケット処理を分け、画面操作と実機通信をそれぞれ検証できるようにします。
+- 利用者向けのPython入口は `pyproject.toml` の `[project.scripts]` に登録します。実行時依存は用途別に宣言し、追加・更新時は `uv lock` で `uv.lock` を更新します。GUIはTkを含むPython、CAN採取は `--extra can-capture` を使います。PowerShellのビルド・書き込み入口は直接実行できます。
+- 起動例と引数は変更と同時に更新します。既存の測定記録・ログ・バックアップは取得時の場所を保ちます。
+
+ツールの変更は、ロックファイルを使った起動、該当するホスト試験、必要に応じてGUIと模擬サーバーによる送受信まで確認します。配置や入口を変更した場合は公開コマンドすべての `--help` を確認します。
+
+```powershell
+uv run --locked main-rtt-gui --help
+uv run --locked --extra can-capture debug-motor-rtt --help
+uv run --locked python -m unittest discover -s Tests -p test_main_rtt_gui.py
+```
 
 ## 共通仕様リポジトリ
 
@@ -137,7 +154,7 @@ Get-FileHash ./build/Release/4WS_MainFW.elf -Algorithm SHA256
 | Flash/RAM配置、ベクター、起動コード | [リンカースクリプト](../STM32G474xx_FLASH.ld)、[起動コード](../startup_stm32g474xx.s)、ELF／mapのロード範囲とリセット後の起動 |
 | 成果物の名前・出力先・構成、ツールチェーン | [CMake](../CMakeLists.txt)、[プリセット](../CMakePresets.json)、[build.ps1](../Script/build.ps1)、[flash.ps1](../Script/flash.ps1)、VS Codeのタスク・デバッグ構成 |
 | ST-Link接続・書き込み引数・照合 | [flash.ps1](../Script/flash.ps1)と[build_and_flash.ps1](../Script/build_and_flash.ps1)の引数と`-DryRun`出力。実機確認では対象と照合・リセット結果 |
-| 診断RAMの型、シンボル、サイズ | [診断RAM読取り](../Script/read_monitor.py)、[OLED計測読取り](../Script/read_oled_timing.py)で、書き込み済みELFとの組合せ |
+| 診断RAMの型、シンボル、サイズ | [診断RAM読取り](../Tool/diagnostics/read_monitor.py)、[OLED計測読取り](../Tool/diagnostics/read_oled_timing.py)で、書き込み済みELFとの組合せ |
 
 ステア基板のブートローダー、設定保持更新、CAN書き込みはステア側の手順を参照します。Mainの現行経路は上記のST-Linkによる単一ELF書き込みです。
 
@@ -189,9 +206,9 @@ CubeMXが管理するファイルを直接変更する場合は、再生成で�
 基礎ドライバのホスト検証は、Python 3とホスト用Clangを用いて次を実行します。Arm用GCCはこのホスト検証には使用しません。
 
 ```powershell
-python ./Script/test_drivers.py
+uv run ./Script/test_drivers.py
 # コンパイラーの場所を指定する場合
-python ./Script/test_drivers.py --cc "C:/Program Files/LLVM/bin/clang.exe"
+uv run ./Script/test_drivers.py --cc "C:/Program Files/LLVM/bin/clang.exe"
 ```
 
 実ドライバをHALモックに接続したテストです。対象と限界は[基礎ドライバ](drivers.md)を参照してください。CubeMX再生成時は、同文書のDMA・NVIC・IRQ所有表に従ってBoardとの二重設定を避け、ADC/FDCANの生成初期値との整合も確認します。

@@ -24,8 +24,8 @@ SW7のコードは接点閉成を1としたDIP_0～3の合計。テストモー�
 [MainのRTTサーバー](atlas_bringup.md#mainのrtt)に接続して実行する。実CM4 SPIからの更新コマンドは未実装。
 
 ```powershell
-python ./Script/main_debug_rtt.py power-version
-python ./Script/main_debug_rtt.py --log ./build/hardware/power-update.jsonl power-update PATH_TO_F303_BOOST_APP_BIN
+uv run main-debug-rtt power-version
+uv run main-debug-rtt --log ./build/hardware/power-update.jsonl power-update PATH_TO_F303_BOOST_APP_BIN
 ```
 
 ノード100の `0x611`／`0x6C4` でビルドIDとCRC32Cを照会する。更新には `F303_boost` のスタンプ済みアプリBINを使用する。Mainは出力停止後の `0x244` を複数回確認してから既存OFWブートへ移行し、896バイト単位で転送する。確定応答が失われた場合はブートローダーの確定位置を読む。再起動後はアプリの電源通知とビルドID・CRC32Cを照合する。ブート移行要求を送った後に失敗した場合はMainで通常給電を停止したままにし、同じ経路から再実行できる。更新とテスト操作を同時に開始できない。

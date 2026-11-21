@@ -159,7 +159,7 @@ Main・ステアは定められたFWの組合せで更新・運用する。FW更
 
 C610は各バス2台の帰還各1 kHz、グループ指令500 Hz。既存2バスは維持する。電源周期は仮定であり、SPI初期角度校正通知は上記に含む。追加のデバッグ・変更時送信・再送は別枠。
 C610指令を1 kHzにするなら各値へ6.75ポイント加算する。
-[帯域比較と前提](atlas_can_bandwidth.md)および`Script/estimate_atlas_can.py`の`classic16_pair`で再計算できる。
+[帯域比較と前提](atlas_can_bandwidth.md)および `uv run estimate-atlas-can` の `classic16_pair` で再計算できる。
 FD用の別バス分離ができないため、前回FD案は比較履歴とし通常運用の採用候補から外す。
 
 ## 9. 確定した停止条件と残るレビュー

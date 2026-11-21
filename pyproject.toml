@@ -1,0 +1,27 @@
+[project]
+name = "4ws-main-tools"
+version = "0.1.0"
+description = "4WS MainのRTT・CAN・SWD診断ツール"
+requires-python = ">=3.10"
+dependencies = []
+
+[project.optional-dependencies]
+can-capture = ["python-can==4.6.1", "pyserial==3.5"]
+
+[project.scripts]
+main-rtt-gui = "main_rtt.main_rtt_gui:main"
+main-debug-rtt = "main_debug_rtt:main"
+debug-motor-rtt = "main_diagnostics.debug_motor_rtt:main"
+analyze-atlas-can = "main_diagnostics.analyze_atlas_can:main"
+estimate-atlas-can = "main_diagnostics.estimate_atlas_can:main"
+read-monitor = "main_diagnostics.read_monitor:main"
+read-oled-timing = "main_diagnostics.read_oled_timing:main"
+
+[build-system]
+requires = ["setuptools>=64"]
+build-backend = "setuptools.build_meta"
+
+[tool.setuptools]
+package-dir = {"" = "Script", main_rtt = "Tool/main_rtt", main_diagnostics = "Tool/diagnostics"}
+packages = ["main_rtt", "main_diagnostics"]
+py-modules = ["main_debug_rtt"]

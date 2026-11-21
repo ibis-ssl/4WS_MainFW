@@ -149,10 +149,10 @@ Mainの現在の`board_can_frame_t`/送信APIは8 byteのClassic用で、ステ�
 MainFWルートから実行する。実機通信は行わない。
 
 ```powershell
-python Script/estimate_atlas_can.py
-python Script/estimate_atlas_can.py --c610-command-hz 1000
-python Script/estimate_atlas_can.py --calibration-bytes-per-axis 512 --configuration-fps 4
-python Script/estimate_atlas_can.py --c610-command-groups 2 --csv
+uv run estimate-atlas-can
+uv run estimate-atlas-can --c610-command-hz 1000
+uv run estimate-atlas-can --calibration-bytes-per-axis 512 --configuration-fps 4
+uv run estimate-atlas-can --c610-command-groups 2 --csv
 ```
 
 校正byte数/構成fpsが0なら未定義分を除外する意味であり、実際に送信しない仕様へ変更したことではない。

@@ -6,7 +6,7 @@ import time
 import tkinter as tk
 from tkinter import ttk
 
-from main_rtt_gui_transport import Command, RttClient, Transmission
+from .main_rtt_gui_transport import Command, RttClient, Transmission
 
 
 MODES = ("AI上位制御", "手動上位制御", "上位指令デバッグ", "4輪モーター試験", "ドリブラー試験",

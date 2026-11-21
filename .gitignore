@@ -18,6 +18,8 @@
 # Editor and analysis caches
 __pycache__/
 *.pyc
+/.venv/
+/Script/*.egg-info/
 /.cache/
 /.clangd/
 /.vscode/.browse.VC.db*

@@ -69,7 +69,7 @@ CANはユーザーによるVIO修正後、2026-10-09にダミーから両バス�
 
 起動後の成功64画面を`oled_timing_samples`に保存し、`oled_timing_count=64`で保存を止める。エラー画面は保存しない。最初の画面の転送は制御タイマー起動後に始まるため、DWTが有効な状態で測れる。OLED再初期化では記録を消去しない。再計測にはMCUをリセットする。従来の144 byte診断構造体は変更していない。サンプルRAMは1,536 byte。
 
-`Script/read_oled_timing.py`はELFのシンボルから記録と`SystemCoreClock`を読み、msへ換算して最小・平均・最大と生サイクル値をJSONへ保存する。64画面保存後に短時間CPUを停止して読み、終了時は再開する。測定には読み取り時のCPU停止時間が混入しない。
+`uv run read-oled-timing` はELFのシンボルから記録と `SystemCoreClock` を読み、msへ換算して最小・平均・最大と生サイクル値をJSONへ保存する。64画面保存後に短時間CPUを停止して読み、終了時は再開する。測定には読み取り時のCPU停止時間が混入しない。
 
 2026-10-10のDebug FW、400 kHz設定、128x64全画面、2回目の64画面の実測は、描画平均0.305 ms、HAL同期送信合計31.041 ms、OLED転送処理合計31.358 ms、描画開始から全画面転送完了まで37.599 ms。通信以外の描画・送信処理は差分で約0.623 ms、mainの別処理と計測記帳などの間隔は約5.935 ms。2回の起動で近い値を確認した。画面更新間隔100 ms自体はこれらの計測に含めない。
 
@@ -82,7 +82,7 @@ DWTは割込みを無効にせず読むため、各値には区間中の割込�
 書き込んだELFと同じファイルを指定する。例のシリアル番号は実際のST-Linkへ置き換える。
 
 ```powershell
-python ./Script/read_monitor.py --serial 002D00373033510635393935 --elf build/Debug/4WS_MainFW.elf --output build/hardware/monitor.json
+uv run read-monitor --serial 002D00373033510635393935 --elf build/Debug/4WS_MainFW.elf --output build/hardware/monitor.json
 ```
 
 PythonはArm nmでシンボル位置を求め、CubeProgrammerのHOTPLUG・1 MHz SWD接続でCPU停止、RAM保存、再開を行う。JSONと同名の`.bin`を保存する。`--nm`、`--programmer`でツール位置を指定可能。診断構造体の版・サイズとsequenceを確認するが、FW全体の一致を保証する検証ではない。CPU停止は周期に影響するので、ジッターや周期精度の測定には使用しない。USB通信が切れた場合はCPU再開も保証できない。

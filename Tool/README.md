@@ -1,0 +1,30 @@
+# PCツール
+
+GUI、個別診断、解析の実装を置く。FWのビルド・書き込み・更新や開発検証の実行入口は [Script](../Script/README.md) を参照する。
+
+| 配置 | 内容 |
+|---|---|
+| `main_rtt/` | RTT GUIとTCP通信・パケット変換 |
+| `diagnostics/` | モーター試験の記録、CAN解析・帯域試算、SWDによる診断値読取り |
+| `openocd/` | ST-Linkを使ったMain RTT接続設定 |
+
+プロジェクトルートのPowerShellで `uv run` を使う。初回はuvが `.venv` を準備する。
+
+| コマンド | 用途 |
+|---|---|
+| `uv run main-rtt-gui` | 5方向ボタンと上位指令の操作。任意の `--host`、`--port`。[接続・操作](../doc/atlas_bringup.md#rtt-gui) |
+| `uv run --extra can-capture debug-motor-rtt` | RTT、両CAN、ID 0の軸診断を同時に記録。`--steer-repo` にステアFWのローカルパスを指定する。[試験手順](../doc/atlas_bringup.md#rttスクリプト試験) |
+| `uv run analyze-atlas-can` | 保存済みのCANRush CSVを解析。引数はCSVのパスと、任意の `--output` |
+| `uv run estimate-atlas-can` | CAN帯域の試算。Mainの試験周期を使う場合は `--c610-command-hz 100` |
+| `uv run read-monitor` | `app_monitor_status` のSWD読取り。`--serial` 必須、`--elf` で実機に書いたELFを指定 |
+| `uv run read-oled-timing` | OLED計測RAMのSWD読取り。`--serial` 必須、`--elf` と `--output` を指定可能 |
+
+`can-capture` は `python-can` と `pyserial` を追加する。RTT GUIはTkを含むPythonを使用する。OpenOCD、Armの `nm`、STM32CubeProgrammerは用途に応じて別途用意する。
+
+SWD読取りはCPUを一時停止するため、駆動・周期計測の終了後に実行する。`STLINK_SERIAL` を対象のシリアル番号に置き換え、実機への書き込みに使ったELFを指定する。
+
+```powershell
+uv run read-monitor --serial STLINK_SERIAL --elf build/Release/4WS_MainFW.elf --output build/hardware/monitor.json
+```
+
+従来の記録やログにある `Script/` 配下のパスは取得当時の配置を示す。

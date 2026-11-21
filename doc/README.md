@@ -4,7 +4,8 @@
 
 | 確認したい内容 | 参照先 |
 |---|---|
-| 開発環境、ビルド、書き込み、CubeMX再生成 | [開発手順](development.md)、[スクリプト一覧](../Script/README.md) |
+| 開発環境、ビルド、書き込み、CubeMX再生成 | [開発手順](development.md)、[開発スクリプト](../Script/README.md) |
+| RTT GUI、CAN・SWD診断、PCツールの `uv run` 起動 | [PCツール一覧](../Tool/README.md)、[開発基準](development.md#pcツールの開発基準) |
 | モーターデバッグの操作、CAN配線、実機結合 | [Atlas／C610結合開発](atlas_bringup.md) |
 | ステア温度の読取りとCM4相当のステアFW更新 | [温度とステアFW更新](steer_fw_update.md) |
 | デバッグUARTのOrion互換項目と4WSで変更する表示 | [Orion出力比較](design/debug_uart_orion.md) |

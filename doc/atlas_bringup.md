@@ -68,17 +68,17 @@ C610には公開CAN仕様で再起動指令が定義されていない。Mainは
 ### MainのRTT
 
 ```powershell
-openocd -c 'set MAIN_STLINK_SERIAL STLINK_SERIAL' -f ./Script/openocd_main_rtt.cfg
+openocd -c 'set MAIN_STLINK_SERIAL STLINK_SERIAL' -f ./Tool/openocd/openocd_main_rtt.cfg
 ```
 
 `STLINK_SERIAL` を対象の番号へ置き換える。OpenOCDはCPUを止めずにRTTチャネル0を `127.0.0.1:19030` へ公開する。TCPで改行付きの `status` を送ると、RPMと指令電流、および `cal`（操舵校正）、`esc`（C610帰還）、`range`（操舵範囲）の4輪ビットマスクが返る。各マスクはbit 0～3がg0～g3に対応する。`boot` は周辺基板リセットの状態で、0が処理中、1が確認完了、2が失敗。
 
 ### RTT GUI
 
-RTT対応のMain FWと、上記のOpenOCDを起動した状態で実行する。Pythonの標準ライブラリとTkを使う。デフォルトのTCP接続先は `127.0.0.1:19030`。RTTチャネル0へ接続するクライアントは1つにする。
+RTT対応のMain FWと、上記のOpenOCDを起動した状態で実行する。GUIはTkを含むPythonを使う。デフォルトのTCP接続先は `127.0.0.1:19030`。RTTチャネル0へ接続するクライアントは1つにする。
 
 ```powershell
-python ./Script/main_rtt_gui.py
+uv run main-rtt-gui
 ```
 
 - SW7は実機で切り替える。GUIは実機のコードと方向ごとの機能を表示する。方向ボタンをクリックして押下・保持・解放するか、方向パッドにフォーカスして矢印・Enterで操作する。RTTからの試験操作にも既存のモード・帰還・Fault条件を適用する。
@@ -94,10 +94,10 @@ python ./Script/main_rtt_gui.py
 
 速度試験は `cal=F esc=F` と4輪の停止を確認して `drive+` または `drive-` を1回送る。駆動は最大2.2秒、目標は±300ローターrpm、指令上限は各輪0.5 A。`stop`、ボタン押下、モード離脱、帰還断でも停止する。
 
-RTTと両CANを同時記録する例。Pythonはステア側の `python-can` とCANRushアダプターを利用できる環境を使う。
+RTTと両CANを同時記録する例。`--extra can-capture` で `python-can` と `pyserial` を読み込む。CANRushアダプターの実装は `--steer-repo` で指定したステア側リポジトリから読む。
 
 ```powershell
-& ../G474_SWCLDvier/.venv/Scripts/python.exe ./Script/debug_motor_rtt.py sequence `
+uv run --extra can-capture debug-motor-rtt sequence `
   --can1 COM12 --can2 COM46 --steer-repo ../G474_SWCLDvier
 ```
 
@@ -111,8 +111,8 @@ RTTと両CANを同時記録する例。Pythonはステア側の `python-can` と
 ```powershell
 New-Item -ItemType Directory -Force ./build/hardware | Out-Null
 canrush --server 127.0.0.1:49000 capture --all-buses --duration 12s --output build/hardware/atlas.csv
-python ./Script/analyze_atlas_can.py build/hardware/atlas.csv --output build/hardware/atlas-report.json
-python ./Script/estimate_atlas_can.py --c610-command-hz 100
+uv run analyze-atlas-can build/hardware/atlas.csv --output build/hardware/atlas-report.json
+uv run estimate-atlas-can --c610-command-hz 100
 ```
 
 帯域試算の100 HzはMainのモーターデバッグでのC610指令周期。出力は `classic16_pair` の行を参照し、電源なしの `bus A` をCAN1、電源ありの `bus B+power` をCAN2のモデルとして読む。将来の500 Hz指令と比較する場合は `--c610-command-hz 500` を指定する。
