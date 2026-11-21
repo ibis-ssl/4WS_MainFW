@@ -47,7 +47,7 @@ TIM_HandleTypeDef htim1 = {.Instance=&timer};
 static unsigned int can_free[2], can_sent_count[2], rx_count[2], rx_position[2];
 static uint32_t latest_buffer[2], pending_buffers[2], cancelled_buffers[2];
 static bool fail_can_tx, fail_uart_tx, fail_uart_rx, fail_start;
-static board_can_frame_t sent[2][2048], incoming[2][64];
+static board_can_frame_t sent[2][8192], incoming[2][64];
 static FDCAN_RxHeaderTypeDef rx_header_override;
 static bool override_header;
 static uint8_t *uart_rx, *uart_tx;
@@ -548,6 +548,7 @@ static void motor_ticks(unsigned int ms, uint16_t key_adc, bool c610_can2, uint8
             const uint8_t battery[8] = {0, 0, 0xc0, 0x41};
             inject(POWER_BOARD_CAN_BUS, 0x215U, battery);
         }
+        if (mock_tick % 2U == 0U) { app_control_step(); }
         app_process();
         for (unsigned int bus = 0; bus < BOARD_CAN_COUNT; ++bus) {
             assert(rx_count[bus] == 0);
@@ -1080,7 +1081,13 @@ static void test_rtt_buttons(void)
     rtt_input = "bench 3\n";
     motor_ticks(1, 4095, true, 3);
     assert(strcmp(rtt_output, "OK bench\n") == 0);
+    unsigned int before = can_sent_count[0];
     motor_ticks(130, 4095, true, 3);
+    unsigned int current_frames = 0;
+    for (unsigned int i = before; i < can_sent_count[0]; ++i) {
+        if (sent[0][i].id == 0x200U) { current_frames++; }
+    }
+    assert(current_frames == 65U);
     const board_can_frame_t *g0 = latest_tx(0, 0x200U);
     const uint8_t zeros[8] = {0};
     assert(g0 && memcmp(g0->data, zeros, 2) != 0 && memcmp(g0->data + 2, zeros, 6) == 0);

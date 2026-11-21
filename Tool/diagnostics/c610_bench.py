@@ -72,6 +72,7 @@ class RttLog:
 def capture(rtt, profile, path):
     rows = []
     stop = None
+    tx_timing = None
     for attempt in range(3):
         initial = rtt.status()
         if tuple(initial[key] for key in ("boot", "mode", "state", "esc", "ma")) != IDLE:
@@ -101,8 +102,12 @@ def capture(rtt, profile, path):
                 continue
             if line and line.startswith("BENCH WATCH "):
                 continue
+            if line and line.startswith("BENCH TX "):
+                keys = ("submitted_pairs", "skipped_cycles", "min_submit_gap_ms", "max_submit_gap_ms")
+                tx_timing = dict(zip(keys, map(int, line.split()[2:]), strict=True))
+                continue
             if line == "BENCH END":
-                return rows, stop
+                return rows, stop, tx_timing
             if line and line.startswith("BENCH "):
                 row = dict(zip(FIELDS, map(int, line[6:].split(",")), strict=True))
                 writer.writerow(row)
@@ -117,10 +122,25 @@ def summarize(rows):
         raise RuntimeError("試験が途中で停止しました。CSVと最終状態を確認してください")
     last = drive[-1]["ms"]
     steady = [r["rpm"] for r in drive if r["ms"] >= last - 500]
+    settled_at = None
+    in_band_at = None
+    previous = drive[0]["ms"]
+    for row in drive:
+        now = row["ms"]
+        if now - previous > 15 or abs(row["rpm"] - 300) > 15:
+            in_band_at = None
+        if abs(row["rpm"] - 300) <= 15:
+            if in_band_at is None:
+                in_band_at = now
+            if now - in_band_at >= 100:
+                settled_at = in_band_at
+                break
+        previous = now
     return {
         "samples": len(rows), "max_gap_ms": max(b["ms"] - a["ms"] for a, b in zip(rows, rows[1:])),
         "start_ms": next((r["ms"] for i, r in enumerate(drive[:-2]) if all(s["rpm"] >= 40 for s in drive[i:i+3])), None),
         "rise_90_ms": next((r["ms"] for r in drive if r["rpm"] >= 270), None),
+        "settle_5pct_100ms": settled_at,
         "peak_rpm": max(r["rpm"] for r in drive), "steady_mean_rpm": round(statistics.mean(steady), 1),
         "steady_min_rpm": min(steady), "steady_max_rpm": max(steady),
         "peak_cmd_ma": max(abs(r["cmd_ma"]) for r in drive),
@@ -152,10 +172,10 @@ def main():
                 profiles = selected if repeat % 2 else reversed(selected)
                 for profile in profiles:
                     name = PROFILES[profile]
-                    rows, stop = capture(rtt, profile, args.output / f"{repeat}-{name}.csv")
+                    rows, stop, tx_timing = capture(rtt, profile, args.output / f"{repeat}-{name}.csv")
                     if stop != "complete 0 0":
                         raise RuntimeError(f"正常終了を確認できませんでした: {stop}")
-                    result = {"repeat": repeat, "profile": name, **summarize(rows), "final": rtt.status()}
+                    result = {"repeat": repeat, "profile": name, **summarize(rows), "tx_timing": tx_timing, "final": rtt.status()}
                     summary.append(result)
                     (args.output / "summary.json").write_text(json.dumps(summary, indent=2), encoding="utf-8")
                     print(name, repeat, result["rise_90_ms"], result["peak_rpm"], flush=True)
