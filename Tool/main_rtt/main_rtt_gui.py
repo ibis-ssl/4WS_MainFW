@@ -2,6 +2,7 @@
 
 import argparse
 from functools import partial
+import math
 from queue import Empty, SimpleQueue
 import subprocess
 import threading
@@ -9,7 +10,11 @@ import time
 import tkinter as tk
 from tkinter import ttk
 
-from .main_rtt_gui_transport import Command, RttClient, Transmission
+from ui_shared.velocity_pad import VelocityPad
+
+from .main_rtt_gui_transport import (
+    Command, MANUAL_MODE, MAX_OMEGA, MAX_TRANSLATION, RttClient, Transmission, limit_translation,
+)
 from .stlink import list_probes, open_main_rtt
 
 
@@ -36,6 +41,9 @@ class Console:
         self.retiring = None
         self.online = False
         self.mode = None
+        self.previous_command_mode = 3
+        self.manual_status = None
+        self.manual_yaw = 0.0
         self.streaming = self.buttons_active = False
         self.once = self.key = 0
         self.pressed_at = 0
@@ -53,6 +61,10 @@ class Console:
         self.vision = tk.BooleanVar(value=True)
         self.stop_bit = tk.BooleanVar(value=True)
         self.details = tk.BooleanVar(value=False)
+        self.manual_enable = tk.BooleanVar(value=False)
+        self.manual_frame = tk.StringVar(value="body")
+        self.manual_yaw_mode = tk.StringVar(value="角速度")
+        self.manual_input = tk.StringVar(value="成分 (vx, vy)")
         root.title("4WS Main RTT")
         root.minsize(790, 630)
         root.geometry("970x765")
@@ -111,7 +123,7 @@ class Console:
         header.pack(fill="x")
         header.columnconfigure(0, weight=1)
         header.columnconfigure(1, weight=1)
-        mode = ttk.Combobox(header, values=("3 · 極座標速度", "5 · 4輪速度・操舵角"),
+        mode = ttk.Combobox(header, values=("3 · 極座標速度", "5 · 4輪速度・操舵角", "6 · 機体の手動操作"),
                             textvariable=self.command_mode, state="readonly", width=19)
         mode.grid(row=0, column=0, sticky="ew", padx=(4, 10))
         mode.bind("<<ComboboxSelected>>", self.change_mode)
@@ -120,8 +132,8 @@ class Console:
         self.settings = ttk.Frame(right)
         self.settings.pack(fill="x")
         self.settings.columnconfigure(0, weight=1)
-        self.polar, self.wheels = ttk.Frame(self.settings), ttk.Frame(self.settings)
-        for view in (self.polar, self.wheels):
+        self.polar, self.wheels, self.manual = (ttk.Frame(self.settings) for _ in range(3))
+        for view in (self.polar, self.wheels, self.manual):
             view.grid(row=0, column=0, sticky="ew")
             for col in (0, 1):
                 view.columnconfigure(col, weight=1, uniform="input")
@@ -131,8 +143,9 @@ class Console:
         for i in range(4):
             self.slider(self.wheels, f"v{i}", f"G{i} 周速度", -5, 5, .001, 0, "m/s", i, 0)
             self.slider(self.wheels, f"a{i}", f"G{i} 操舵角", -1800, 1800, .1, 0, "°", i, 1)
+        self.build_manual()
 
-        flags = ttk.Frame(right)
+        self.flags = flags = ttk.Frame(right)
         flags.pack(fill="x", pady=5)
         for label, var in (("Vision 有効", self.vision), ("停止ビット", self.stop_bit)):
             ttk.Checkbutton(flags, text=label, variable=var, command=self.refresh).pack(side="left", padx=4)
@@ -167,6 +180,44 @@ class Console:
         self.log.pack(side="left", fill="both", expand=True)
         self.change_mode()
 
+    def build_manual(self):
+        ttk.Label(self.manual, text="上 +vx、左 +vy。離すと保持、右クリックで並進ゼロ").grid(
+            row=0, column=0, columnspan=2, sticky="w", pady=(6, 2))
+        self.velocity_pad = VelocityPad(self.manual, self.mouse_velocity, max_speed=1.0, height=128)
+        self.velocity_pad.grid(row=1, column=0, columnspan=2, sticky="ew")
+        self.slider(self.manual, "pad_max", "パッド外周速度", .1, MAX_TRANSLATION, .1, 1, "m/s", 2, 0)
+        inputs = ttk.Combobox(self.manual, textvariable=self.manual_input, values=("成分 (vx, vy)", "速さ・方向"),
+                              state="readonly", width=14)
+        inputs.grid(row=2, column=1, padx=4, sticky="ew")
+        inputs.bind("<<ComboboxSelected>>", lambda _: self.manual_input_changed())
+        self.cartesian = ttk.Frame(self.manual)
+        self.manual_polar = ttk.Frame(self.manual)
+        for row in (self.cartesian, self.manual_polar):
+            row.columnconfigure((0, 1), weight=1, uniform="manual_components")
+        self.slider(self.cartesian, "vx", "前進 vx", -MAX_TRANSLATION, MAX_TRANSLATION, .001, 0, "m/s", 0, 0)
+        self.slider(self.cartesian, "vy", "左移動 vy", -MAX_TRANSLATION, MAX_TRANSLATION, .001, 0, "m/s", 0, 1)
+        self.slider(self.manual_polar, "manual_speed", "並進速度", 0, MAX_TRANSLATION, .001, 0, "m/s", 0, 0)
+        self.slider(self.manual_polar, "manual_dir", "進行方向", -360, 360, .1, 0, "°", 0, 1)
+
+        frame = ttk.Combobox(self.manual, textvariable=self.manual_frame, values=("body", "world"),
+                             state="readonly", width=7)
+        frame.grid(row=4, column=0, sticky="ew", padx=4)
+        frame.bind("<<ComboboxSelected>>", lambda _: self.refresh())
+        yaw = ttk.Combobox(self.manual, textvariable=self.manual_yaw_mode, values=("角速度", "姿勢角"),
+                           state="readonly", width=8)
+        yaw.grid(row=4, column=1, sticky="ew", padx=4)
+        yaw.bind("<<ComboboxSelected>>", lambda _: self.manual_yaw_changed())
+        self.omega_row, self.heading_row = ttk.Frame(self.manual), ttk.Frame(self.manual)
+        for row in (self.omega_row, self.heading_row):
+            row.columnconfigure(0, weight=1)
+        self.slider(self.omega_row, "omega", "旋回角速度", -MAX_OMEGA, MAX_OMEGA, .001, 0, "rad/s", 0, 0)
+        self.slider(self.heading_row, "manual_heading", "機体目標方位", -360, 360, .1, 0, "°", 0, 0)
+        self.cartesian.grid(row=3, column=0, columnspan=2, sticky="ew")
+        self.omega_row.grid(row=5, column=0, columnspan=2, sticky="ew")
+        self.arm = ttk.Checkbutton(self.manual, text="駆動許可", variable=self.manual_enable, command=self.refresh)
+        self.arm.grid(row=6, column=0, sticky="w", padx=4)
+        ttk.Button(self.manual, text="ゼロ指令", command=self.manual_zero).grid(row=6, column=1, sticky="e", padx=4)
+
     def slider(self, parent, key, title, low, high, step, default, unit, row, col):
         frame = ttk.Frame(parent, padding=(4, 4))
         frame.grid(row=row, column=col, sticky="ew")
@@ -185,7 +236,8 @@ class Console:
             if not self.updating:
                 self.refresh()
 
-        ttk.Scale(frame, from_=low, to=high, variable=value, command=changed).pack(fill="x")
+        ttk.Scale(frame, from_=low, to=high, variable=value).pack(fill="x")
+        value.trace_add("write", lambda *_: changed())
         changed()
 
     def read(self, name):
@@ -194,11 +246,63 @@ class Console:
 
     def change_mode(self, _=None):
         mode = int(self.command_mode.get()[0])
-        (self.polar if mode == 3 else self.wheels).tkraise()
-        (self.wheels if mode == 3 else self.polar).grid_remove()
-        (self.polar if mode == 3 else self.wheels).grid()
+        if MANUAL_MODE in (mode, self.previous_command_mode) and mode != self.previous_command_mode:
+            self.streaming = False
+            self.manual_enable.set(False)
+        self.previous_command_mode = mode
+        for key, view in ((3, self.polar), (5, self.wheels), (MANUAL_MODE, self.manual)):
+            if key == mode:
+                view.grid()
+            else:
+                view.grid_remove()
+        if mode == MANUAL_MODE:
+            self.flags.pack_forget()
+            self.common.pack_forget()
+        else:
+            self.flags.pack(fill="x", pady=5, before=self.send_bar)
+            self.show_details()
         if not self.updating:
             self.refresh()
+            self.controls()
+
+    def manual_input_changed(self):
+        polar = self.manual_input.get() == "速さ・方向"
+        vx, vy = self.manual_velocity(polar=not polar)
+        (self.cartesian if polar else self.manual_polar).grid_remove()
+        (self.manual_polar if polar else self.cartesian).grid(row=3, column=0, columnspan=2, sticky="ew")
+        self.mouse_velocity(vx, vy)
+
+    def manual_yaw_changed(self):
+        heading = self.manual_yaw_mode.get() == "姿勢角"
+        (self.omega_row if heading else self.heading_row).grid_remove()
+        (self.heading_row if heading else self.omega_row).grid(row=5, column=0, columnspan=2, sticky="ew")
+        if heading:
+            self.sliders["manual_heading"][0].set(self.manual_yaw)
+        else:
+            self.sliders["omega"][0].set(0)
+
+    def manual_velocity(self, polar=None):
+        if polar is None:
+            polar = self.manual_input.get() == "速さ・方向"
+        if polar:
+            speed, angle = self.read("manual_speed"), math.radians(self.read("manual_dir"))
+            return speed * math.cos(angle), speed * math.sin(angle)
+        return limit_translation(self.read("vx"), self.read("vy"))
+
+    def mouse_velocity(self, vx, vy):
+        self.updating = True
+        self.sliders["vx"][0].set(vx)
+        self.sliders["vy"][0].set(vy)
+        self.sliders["manual_speed"][0].set(math.hypot(vx, vy))
+        self.sliders["manual_dir"][0].set(math.degrees(math.atan2(vy, vx)))
+        self.updating = False
+        self.refresh()
+
+    def manual_zero(self):
+        self.updating = True
+        self.manual_yaw_mode.set("角速度")
+        self.manual_yaw_changed()
+        self.mouse_velocity(0, 0)
 
     def show_details(self):
         if self.details.get():
@@ -208,14 +312,26 @@ class Console:
 
     def refresh(self):
         mode = int(self.command_mode.get()[0])
-        command = Command(mode=mode, speed=self.read("speed"), direction=self.read("direction"), heading=self.read("heading"),
-            wheels=tuple((self.read(f"v{i}"), self.read(f"a{i}")) for i in range(4)), vision=self.vision.get(),
-            stop=self.stop_bit.get(), vision_x=self.read("vision_x"), vision_y=self.read("vision_y"),
-            vision_age=int(self.read("vision_age")), vision_yaw=self.read("vision_yaw"),
-            dribble=int(self.read("dribble")), kick=int(self.read("kick")))
+        if mode == MANUAL_MODE:
+            vx, vy = self.manual_velocity()
+            if self.velocity_pad.max_speed != self.read("pad_max"):
+                self.velocity_pad.set_max_speed(self.read("pad_max"))
+            self.velocity_pad.set_velocity(vx, vy)
+            heading = self.manual_yaw_mode.get() == "姿勢角"
+            command = Command(mode=mode, vx=vx, vy=vy, heading=self.read("manual_heading"),
+                              omega=0 if heading else self.read("omega"), world=self.manual_frame.get() == "world",
+                              use_heading=heading, vision=False, stop=not self.manual_enable.get())
+            yaw = f"HEAD {command.heading:+.1f}°" if heading else f"ω {command.omega:+.3f} rad/s"
+            target = f"{self.manual_frame.get()}  vx {vx:+.3f}  vy {vy:+.3f} m/s  {yaw}"
+        else:
+            command = Command(mode=mode, speed=self.read("speed"), direction=self.read("direction"), heading=self.read("heading"),
+                wheels=tuple((self.read(f"v{i}"), self.read(f"a{i}")) for i in range(4)), vision=self.vision.get(),
+                stop=self.stop_bit.get(), vision_x=self.read("vision_x"), vision_y=self.read("vision_y"),
+                vision_age=int(self.read("vision_age")), vision_yaw=self.read("vision_yaw"),
+                dribble=int(self.read("dribble")), kick=int(self.read("kick")))
         if mode == 3:
             target = f"V {command.speed:.3f} m/s  DIR {command.direction:.1f}°  HEAD {command.heading:.1f}°"
-        else:
+        elif mode == 5:
             target = "  ".join(f"G{i} {v:.3f}/{a:.1f}°" for i, (v, a) in enumerate(command.wheels))
         summary = f"CMD {mode}  {target}  VIS {int(command.vision)}  STOP {int(command.stop)}"
         if command.vision and (command.vision_x or command.vision_y or command.vision_yaw or command.vision_age):
@@ -259,15 +375,22 @@ class Console:
         self.release_key()
 
     def focus_out(self, _):
-        if self.key:
+        if self.key or self.manual_enable.get():
             self.root.after_idle(self.release_if_unfocused)
 
     def release_if_unfocused(self):
-        if self.key and self.root.focus_get() is None:
-            self.release_remote()
+        if self.root.focus_get() is None:
+            if self.key:
+                self.release_remote()
+            if self.manual_enable.get():
+                self.set_stream(False)
 
     def set_stream(self, active):
         if not active or self.online:
+            if self.previous_command_mode == MANUAL_MODE:
+                self.manual_enable.set(False)
+                if not active and self.streaming and self.online:
+                    self.once += 1
             self.streaming = active
             self.refresh()
             self.controls()
@@ -279,9 +402,14 @@ class Console:
             self.refresh()
 
     def controls(self):
-        self.send_button.configure(state="normal" if self.online and not self.streaming else "disabled")
-        self.stream_button.configure(state="normal" if self.online and not self.streaming else "disabled")
+        manual = self.previous_command_mode == MANUAL_MODE
+        manual_available = self.mode == 2 and self.manual_status is not None
+        can_send = self.online and not self.streaming
+        self.send_button.configure(state="normal" if can_send and not manual else "disabled")
+        self.stream_button.configure(state="normal" if can_send and (not manual or manual_available) else "disabled")
         self.stop_button.configure(state="normal" if self.streaming else "disabled")
+        can_arm = manual and self.online and self.streaming and self.mode == 2 and self.manual_status in ("READY", "ACTIVE")
+        self.arm.configure(state="normal" if can_arm else "disabled")
         available = not (self.searching or self.retiring or self.client)
         self.probe_select.configure(state="readonly" if available and self.probes else "disabled")
         self.search_button.configure(state="normal" if available else "disabled")
@@ -345,6 +473,9 @@ class Console:
             self.retiring = self.client
         self.client = None
         self.mode = None
+        self.manual_status = None
+        self.manual_yaw = 0.0
+        self.manual_enable.set(False)
         self.online = self.streaming = False
         self.release_remote()
         self.status.set("接続エラー" if error else "未接続")
@@ -381,18 +512,34 @@ class Console:
                 self.write_log("Main RTTの応答を確認")
             elif event == "mode":
                 self.mode = data
+                if self.previous_command_mode == MANUAL_MODE and self.streaming and data != 2:
+                    self.set_stream(False)
                 self.release_remote()
                 name = MODES[data] if 0 <= data <= 9 else "予約／無効"
                 self.mode_text.set(f"SW7 {data} · {name}")
                 self.controls()
             elif event == "status":
                 info, count = data
-                self.input_status.set(f"入力元 {info['src']} · RTT {info['hz']} Hz / CM4 {info['cm4']} Hz · 送信 {count}")
+                self.manual_status = info.get("manual")
+                self.manual_yaw = math.degrees(int(info.get("yaw", "0")) * .001)
+                if self.manual_enable.get() and self.manual_status not in ("READY", "ACTIVE"):
+                    self.manual_enable.set(False)
+                    self.refresh()
+                suffix = ""
+                if self.previous_command_mode == MANUAL_MODE:
+                    state = {"WAIT": "待機", "READY": "駆動許可待ち", "ACTIVE": "駆動中"}.get(self.manual_status, "FW未対応")
+                    suffix = f" · 手動 {state} · 姿勢 {self.manual_yaw:+.1f}°"
+                self.input_status.set(f"入力元 {info['src']} · RTT {info['hz']} Hz / CM4 {info['cm4']} Hz · 送信 {count}{suffix}")
+                self.controls()
             elif event == "button_rejected":
                 self.release_remote()
                 self.write_log("REJECT btn · SW7や物理ボタンの状態を確認してください")
             elif event == "command":
                 self.write_log(data)
+            elif event == "manual_expired":
+                if self.previous_command_mode == MANUAL_MODE:
+                    self.set_stream(False)
+                self.write_log("GUI応答が途絶したため手動指令を停止")
             elif event == "sent":
                 self.last_sent.set(f"直近受理 {data}")
             elif event == "button":
@@ -400,6 +547,8 @@ class Console:
             elif event in ("error", "closed"):
                 self.write_log(data or "RTTを切断")
                 self.disconnect(error=event == "error")
+        if self.client:
+            self.client.gui_keepalive()
         self.root.after(30, self.poll)
 
     def close(self):

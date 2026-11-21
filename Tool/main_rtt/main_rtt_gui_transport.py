@@ -10,6 +10,19 @@ import struct
 import threading
 import time
 
+MANUAL_MODE = 6
+MAX_TRANSLATION = 5.0
+MAX_OMEGA = 10.0
+MANUAL_GUI_TIMEOUT = .15
+
+
+def limit_translation(vx, vy):
+    magnitude = math.hypot(vx, vy)
+    if magnitude > MAX_TRANSLATION:
+        scale = MAX_TRANSLATION / magnitude
+        return vx * scale, vy * scale
+    return vx, vy
+
 
 @dataclass(frozen=True)
 class Command:
@@ -26,6 +39,11 @@ class Command:
     vision_age: int = 0
     dribble: int = 0
     kick: int = 0
+    vx: float = 0
+    vy: float = 0
+    omega: float = 0
+    world: bool = False
+    use_heading: bool = False
 
     def packet(self):
         data = bytearray(64)
@@ -64,6 +82,16 @@ class Command:
             for i, (velocity, steer) in enumerate(self.wheels):
                 speed(24 + 4*i, velocity, -5)
                 word(26 + 4*i, steer, 1800)
+        elif self.mode == MANUAL_MODE:
+            magnitude = math.hypot(self.vx, self.vy)
+            if (not math.isfinite(magnitude) or magnitude > MAX_TRANSLATION + 1e-9 or
+                    not math.isfinite(self.omega) or abs(self.omega) > MAX_OMEGA or self.kick or self.dribble):
+                raise ValueError("手動指令の並進・旋回または補機出力が範囲外です")
+            vx, vy = round(self.vx * 1000), round(self.vy * 1000)
+            if vx * vx + vy * vy > 25_000_000:
+                vx, vy = math.trunc(self.vx * 1000), math.trunc(self.vy * 1000)
+            struct.pack_into(">3H", data, 24, vx + 32767, vy + 32767, round(self.omega * 1000) + 32767)
+            data[30] = int(self.world) | (2 if self.use_heading else 0)
         else:
             raise ValueError("コマンド種別が未対応です")
         return bytes(data)
@@ -87,6 +115,7 @@ class RttClient:
         self.connector = connector or (lambda _: socket.create_connection((host, port), timeout=1))
         self.events = SimpleQueue()
         self.state = Transmission()
+        self.gui_at = time.monotonic()
         self.lock = threading.Lock()
         self.closing = threading.Event()
         self.thread = threading.Thread(target=self.run, name="Main RTT", daemon=False)
@@ -97,6 +126,11 @@ class RttClient:
             raise ValueError("RTT送信レートは50～200 Hzです")
         with self.lock:
             self.state = state
+            self.gui_at = time.monotonic()
+
+    def gui_keepalive(self):
+        with self.lock:
+            self.gui_at = time.monotonic()
 
     def close(self):
         self.closing.set()
@@ -126,6 +160,7 @@ class RttClient:
         active = False
         last_summary = None
         last_key_ack = None
+        manual_stalled = False
 
         def send(kind, line, now, detail=None):
             link.sendall(line + b"\n")
@@ -137,7 +172,15 @@ class RttClient:
                 if pending and now - pending[0][1] > (.35 if active else 2):
                     raise TimeoutError("Mainからの応答が途絶しました")
                 with self.lock:
-                    state = self.state
+                    state, gui_at = self.state, self.gui_at
+                manual_live = (bool(state.packet) and state.packet[23] == MANUAL_MODE and
+                               (state.packet[22] & 8) == 0)
+                if not manual_live:
+                    manual_stalled = False
+                elif not manual_stalled and now - gui_at >= MANUAL_GUI_TIMEOUT:
+                    # UI停止時は非ゼロ指令を再送しない。UIの再開後も明示的な停止を待つ。
+                    manual_stalled = True
+                    self.events.put(("manual_expired", None))
                 if not state.key:
                     needs_release = False
                 if sw is not None and len(pending) < 4:
@@ -149,7 +192,7 @@ class RttClient:
                         if key != previous_key or now - last_button >= .04:
                             send("button", f"btn {sw} {key:02X}".encode(), now, key)
                             last_button, previous_key, button_open = now, key, True
-                    if len(pending) < 4 and state.packet and (state.once != once or
+                    if len(pending) < 4 and not manual_stalled and state.packet and (state.once != once or
                             (state.streaming and now - last_cmd >= 1 / state.rate)):
                         packet = bytearray(state.packet)
                         packet[1] = counter
@@ -162,7 +205,7 @@ class RttClient:
                     last_status = now
 
                 wait = .004
-                if state.streaming and last_cmd != float("-inf") and len(pending) < 4:
+                if state.streaming and not manual_stalled and last_cmd != float("-inf") and len(pending) < 4:
                     wait = min(wait, max(0, last_cmd + 1 / state.rate - time.monotonic()))
                 if not select.select([link], [], [], wait)[0]:
                     continue

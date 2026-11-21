@@ -1041,6 +1041,71 @@ static void test_upper_oled(void)
     assert_oled_row(2, "G0    123 S3");
 }
 
+static void rtt_manual_command(int vx, int vy, int omega, uint8_t options, bool stop)
+{
+    uint8_t data[64] = {[0] = 0xFE, [8] = 0x7F, [9] = 0xFF, [22] = stop ? 8U : 0U,
+                        [23] = UPPER_RTT_MANUAL, [30] = options};
+    const int fields[] = {vx, vy, omega};
+    for (unsigned int i = 0; i < 3U; ++i) {
+        unsigned int value = (unsigned int)(fields[i] + 32767);
+        data[24U + 2U * i] = (uint8_t)(value >> 8U);
+        data[25U + 2U * i] = (uint8_t)value;
+    }
+    assert(!app_upper_input_accept(UPPER_CM4, data, sizeof(data), mock_tick));
+    char line[134] = "cmd ";
+    for (unsigned int i = 0; i < sizeof(data); ++i) { (void)snprintf(line + 4 + 2 * i, 3, "%02x", data[i]); }
+    line[132] = '\n';
+    rtt_input = line;
+    motor_ticks(2, 4095, true, 3);
+    rtt_input = "";
+}
+
+static void test_rtt_manual(void)
+{
+    assert(app_init());
+    mock_gpio_low = 2;
+    motor_ticks(800, 4095, true, 3);
+    assert(app_board_reset_status() == BOARD_RESET_READY && power_board_supply_on());
+    rtt_manual_command(4000, 4000, 0, 0, false);
+    assert(strcmp(rtt_output, "REJECT cmd\n") == 0);
+    rtt_manual_command(300, 0, 0, 0, false);
+    assert(strcmp(app_motor_manual_status(), "WAIT") == 0);
+    assert_stop(0); assert_stop(1);
+
+    rtt_manual_command(0, 0, 0, 0, true);
+    assert(strcmp(app_motor_manual_status(), "READY") == 0);
+    rtt_manual_command(300, 0, 0, 0, false);
+    motor_ticks(35, 4095, true, 3);
+    assert(strcmp(app_motor_manual_status(), "ACTIVE") == 0);
+    assert_all_drive(1);
+    assert(angle_mrad(0, 0) == 0 && angle_mrad(1, 1) == 0);
+    rtt_manual_command(300, 0, 500, 0, false);
+    assert(angle_mrad(0, 0) == 64 && angle_mrad(0, 1) == -77);
+    rtt_manual_command(300, 30, 0, 3, false);
+    upper_input_t upper = app_upper_input_read(mock_tick);
+    assert(upper.manual_world && upper.manual_heading && upper.manual_vy_mm_s == 30);
+    assert(angle_mrad(0, 0) == 100 && angle_mrad(1, 1) == 100);
+
+    motor_ticks(101, 4095, true, 3);
+    assert_stop(0); assert_stop(1);
+    rtt_manual_command(300, 0, 0, 0, false);
+    assert(strcmp(app_motor_manual_status(), "WAIT") == 0);
+    motor_ticks(30, 4095, true, 3);
+    rtt_manual_command(0, 0, 0, 0, true);
+    assert(strcmp(app_motor_manual_status(), "READY") == 0);
+    rtt_manual_command(300, 0, 0, 0, false);
+    assert(strcmp(app_motor_manual_status(), "ACTIVE") == 0);
+    rtt_manual_command(0, 0, 0, 0, true);
+    assert_stop(0); assert_stop(1);
+    motor_ticks(40, 4095, true, 3);
+    rtt_manual_command(300, 0, 0, 0, false);
+    assert(strcmp(app_motor_manual_status(), "ACTIVE") == 0);
+    mock_gpio_low = 1;
+    motor_ticks(2, 4095, true, 3);
+    assert(strcmp(app_motor_manual_status(), "WAIT") == 0);
+    assert_stop(0); assert_stop(1);
+}
+
 static void test_rtt_buttons(void)
 {
     assert(app_init());
@@ -1222,6 +1287,7 @@ int main(int argc, char **argv)
     if (argc>1 && strcmp(argv[1],"power-bench")==0) { test_power_bench(); puts("PASS: power limits, mouse and kicker mode interlock"); return 0; }
     if (argc>1 && strcmp(argv[1],"upper-oled")==0) { test_upper_oled(); puts("PASS: SW7, RTT priority, firmware IDs and OLED pages"); return 0; }
     if (argc>1 && strcmp(argv[1],"rtt-buttons")==0) { test_rtt_buttons(); puts("PASS: RTT button mode, release, lease and physical takeover"); return 0; }
+    if (argc>1 && strcmp(argv[1],"rtt-manual")==0) { test_rtt_manual(); puts("PASS: RTT manual drive, steering, lease and mode interlocks"); return 0; }
     if (argc>1 && strcmp(argv[1],"power-fw")==0) { test_power_firmware(); puts("PASS: power firmware update, recovery after lost block ACK and boot verification"); return 0; }
     test_can(); test_uart(); test_adc_switch(); test_buzzer(); test_power();
     test_control_timer();

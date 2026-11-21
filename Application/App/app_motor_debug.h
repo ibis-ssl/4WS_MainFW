@@ -22,6 +22,8 @@ bool app_motor_debug_idle(void);
 void app_motor_debug_latch_fault(void);
 void app_motor_debug_process(uint32_t now, uint8_t selected, user_switch_t key, bool remote_button);
 motor_debug_state_t app_motor_debug_status(void);
+const char *app_motor_manual_status(void);
+int app_motor_manual_yaw_mrad(void);
 
 /* UART診断用の最新値。受信済み、鮮度、軸状態で数値の有効性を判定する。 */
 typedef struct {

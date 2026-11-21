@@ -5,6 +5,7 @@ GUI、個別診断、解析の実装を置く。FWのビルド・書き込み・
 | 配置 | 内容 |
 |---|---|
 | `main_rtt/` | RTT GUIとTCP通信・パケット変換 |
+| `ui_shared/` | RTT GUIとシミュレーターで共用する速度パッド |
 | `diagnostics/` | モーター試験の記録、CAN解析・帯域試算、SWDによる診断値読取り |
 | `simulation/` | 4WSのオフラインシミュレーター、試合プロファイルの再生・比較 |
 | `openocd/` | ST-Linkを使ったMain RTT接続設定 |
@@ -13,7 +14,7 @@ GUI、個別診断、解析の実装を置く。FWのビルド・書き込み・
 
 | コマンド | 用途 |
 |---|---|
-| `uv run main-rtt-gui` | ST-Linkを検出し、1台ならMainへ自動接続する。5方向ボタンと上位指令の操作。[接続・操作](../doc/atlas_bringup.md#rtt-gui) |
+| `uv run main-rtt-gui` | ST-Linkを検出し、1台ならMainへ自動接続する。5方向ボタン、上位指令、実機の機体手動操作。[接続・操作](../doc/atlas_bringup.md#rtt-gui) |
 | `uv run --extra can-capture debug-motor-rtt` | RTT、両CAN、ID 0の軸診断を同時に記録。`--steer-repo` にステアFWのローカルパスを指定する。[試験手順](../doc/atlas_bringup.md#rttスクリプト試験) |
 | `uv run analyze-atlas-can` | 保存済みのCANRush CSVを解析。引数はCSVのパスと、任意の `--output` |
 | `uv run estimate-atlas-can` | CAN帯域の試算。Mainの試験周期を使う場合は `--c610-command-hz 100` |

@@ -127,10 +127,10 @@ static void dispatch(const char *line, uint32_t now, uint8_t mode, user_switch_t
     if (strcmp(line, "input_status") == 0) {
         upper_input_t upper = app_upper_input_read(now);
         const char *source = upper.source == UPPER_RTT ? "RTT" : upper.source == UPPER_CM4 ? "CM4" : "NONE";
-        char out[105];
-        (void)snprintf(out, sizeof(out), "INPUT sw=%u src=%s hz=%u cm4=%u buttons=%u key=%02X\n", (unsigned)mode,
+        char out[122];
+        (void)snprintf(out, sizeof(out), "INPUT sw=%u src=%s hz=%u cm4=%u buttons=%u key=%02X manual=%s yaw=%d\n", (unsigned)mode,
                        source, upper.rtt.hz, upper.cm4.hz, (unsigned)buttons.active,
-                       (unsigned)(buttons.active ? buttons.key : physical));
+                       (unsigned)(buttons.active ? buttons.key : physical), app_motor_manual_status(), app_motor_manual_yaw_mrad());
         board_debug_rtt_write(out);
         return;
     }

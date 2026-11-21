@@ -39,6 +39,19 @@ class PacketTests(unittest.TestCase):
         with self.assertRaises(ValueError):
             Command(mode=5, wheels=((-5.001, 0),) * 4).packet()
 
+    def test_manual_cartesian_wire_format_and_limits(self):
+        command = Command(mode=6, vx=-3, vy=4, omega=10, heading=90, world=True, use_heading=True,
+                          vision=False, stop=True)
+        packet = command.packet()
+        self.assertEqual((packet[22], packet[23], packet[30]), (8, 6, 3))
+        self.assertEqual(tuple(word(packet, offset) for offset in (24, 26, 28)), (-3000, 4000, 10000))
+        self.assertAlmostEqual(word(packet, 8) / 32767 * 180, 90, delta=.01)
+        diagonal = Command(mode=6, vx=5 / math.sqrt(2), vy=5 / math.sqrt(2)).packet()
+        self.assertLessEqual(math.hypot(word(diagonal, 24), word(diagonal, 26)), 5000)
+        for invalid in (replace(command, vy=4.001), replace(command, omega=-10.001), replace(command, kick=5)):
+            with self.assertRaises(ValueError):
+                invalid.packet()
+
 
 class ProbeTests(unittest.TestCase):
     def test_programmer_serial_and_board_names(self):
@@ -148,6 +161,27 @@ class TransportTests(unittest.TestCase):
             except Empty:
                 break
         self.assertIn(("sent", "live"), events)
+
+    def test_manual_stream_stops_when_gui_is_unresponsive(self):
+        state = Transmission(Command(mode=6, vx=.2, stop=False).packet(), streaming=True)
+        self.client.update(state)
+        self.wait(lambda: len(self.received("cmd ")) >= 2)
+
+        def expired():
+            while not self.client.events.empty():
+                if self.client.events.get_nowait()[0] == "manual_expired":
+                    return True
+            return False
+
+        self.wait(expired)
+        count = len(self.received("cmd "))
+        self.client.gui_keepalive()
+        time.sleep(.06)
+        self.assertEqual(len(self.received("cmd ")), count)
+        packet = Command(mode=6, stop=True).packet()
+        self.client.update(replace(state, packet=packet))
+        self.wait(lambda: len(self.received("cmd ")) > count)
+        self.assertEqual(bytes.fromhex(self.received("cmd ")[-1][4:])[22] & 8, 8)
 
 
 if __name__ == "__main__":

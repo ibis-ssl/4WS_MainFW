@@ -1,4 +1,4 @@
-/* 上位指令の受信統計と入力元選択。ローカル試験やCAN出力には介入しない。 */
+/* 上位指令の復号と入力元選択。駆動の許可条件は出力側で判定する。 */
 #include "App/app_upper_input.h"
 #include <string.h>
 
@@ -32,6 +32,15 @@ static uint16_t be16(const uint8_t *data)
 
 static bool rtt_speed_allowed(const uint8_t *data)
 {
+    if (data[23] == UPPER_RTT_MANUAL) {
+        int32_t vx = (int32_t)be16(data + 24) - 32767;
+        int32_t vy = (int32_t)be16(data + 26) - 32767;
+        int32_t omega = (int32_t)be16(data + 28) - 32767;
+        return vx >= -5000 && vx <= 5000 && vy >= -5000 && vy <= 5000 &&
+            vx * vx + vy * vy <= 25000000 && omega >= -10000 && omega <= 10000 &&
+            (data[30] & 0xFCU) == 0U && data[10] == 0U && data[11] == 0U &&
+            be16(data + 8) != UINT16_MAX;
+    }
     unsigned int wheels = data[23] == 5U ? 4U : 1U;
     int32_t min = wheels == 4U ? -5000 : 0;
     for (unsigned int i = 0; i < wheels; ++i) {
@@ -46,7 +55,8 @@ bool app_upper_input_accept(upper_source_t source, const uint8_t *data, size_t s
     if (source != UPPER_CM4 && source != UPPER_RTT) { return false; }
     input_t *input = source == UPPER_CM4 ? &cm4 : &rtt;
     if (!data || size != UPPER_PACKET_SIZE || data[0] != 0xFEU ||
-        (data[23] != 3U && data[23] != 5U) || (data[22] & 0xF4U) != 0U) {
+        (data[23] != 3U && data[23] != 5U &&
+         !(source == UPPER_RTT && data[23] == UPPER_RTT_MANUAL)) || (data[22] & 0xF4U) != 0U) {
         input->rejected++;
         return false;
     }
@@ -106,6 +116,15 @@ upper_input_t app_upper_input_read(uint32_t now)
             out.drive |= (uint8_t)(out.wheel_mm_s[i] != 0);
         }
         out.steer = 1;
+    } else if (out.mode == UPPER_RTT_MANUAL) {
+        out.manual_vx_mm_s = (int32_t)be16(data + 24) - 32767;
+        out.manual_vy_mm_s = (int32_t)be16(data + 26) - 32767;
+        out.manual_omega_mrad_s = (int32_t)be16(data + 28) - 32767;
+        out.manual_world = (data[30] & 1U) != 0U;
+        out.manual_heading = (data[30] & 2U) != 0U;
+        out.drive = out.manual_vx_mm_s != 0 || out.manual_vy_mm_s != 0 ||
+                    out.manual_omega_mrad_s != 0 || out.manual_heading;
+        out.steer = out.drive;
     } else {
         out.speed_mm_s = (int32_t)be16(data + 24) - 32767;
         out.drive = (uint8_t)(out.speed_mm_s != 0);

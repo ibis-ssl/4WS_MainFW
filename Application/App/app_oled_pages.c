@@ -196,8 +196,12 @@ static void upper_pages(uint32_t now, const imu_status_t *imu, const power_board
             row(2, "D%u S%u R%u K%u", upper.drive, upper.steer, upper.dribble != 0U, upper.kick != 0U);
             row(3, "VIS %s %uMS", vision, upper.vision_age_ms);
         } else { row(2, "COMMAND NO ACTIVE"); row(3, "VIS %s", vision); }
-        const char *reason = upper.stop ? "STOP" : motor->state == MOTOR_DEBUG_FAULT ? "FAULT" : "NO CTRL";
-        row(4, "OUT INHIBIT %s", reason);
+        if (mode == 2U && upper.mode == UPPER_RTT_MANUAL) {
+            row(4, "MANUAL %s", app_motor_manual_status());
+        } else {
+            const char *reason = upper.stop ? "STOP" : motor->state == MOTOR_DEBUG_FAULT ? "FAULT" : "NO CTRL";
+            row(4, "OUT INHIBIT %s", reason);
+        }
         battery_row(5, p, now);
         row(6, "B %s C1:%s C2:%s", boot(), app_monitor_status.can_busoff[0] ? "OFF" : "-",
             app_monitor_status.can_busoff[1] ? "OFF" : "-");
@@ -223,6 +227,11 @@ static void upper_pages(uint32_t now, const imu_status_t *imu, const power_board
         } else if (upper.mode == 3U) {
             row(2, "SPEED %ld MM/S", (long)upper.speed_mm_s);
             row(3, "HEAD %ld MRAD", (long)upper.heading_mrad);
+        } else if (upper.mode == UPPER_RTT_MANUAL) {
+            row(2, "%s %s MM/S", upper.manual_world ? "WORLD" : "BODY", app_motor_manual_status());
+            row(3, "X%+5ld Y%+5ld", (long)upper.manual_vx_mm_s, (long)upper.manual_vy_mm_s);
+            if (upper.manual_heading) { row(4, "HEAD %+ld MRAD", (long)upper.heading_mrad); }
+            else { row(4, "W %+ld MRAD/S", (long)upper.manual_omega_mrad_s); }
         } else { row(2, "NO ACTIVE COMMAND"); }
         row(6, "SOURCE %s", source);
         break;

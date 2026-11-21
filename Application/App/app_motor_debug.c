@@ -3,6 +3,7 @@
 #include "App/app_board_reset.h"
 #include "App/app_steer_update.h"
 #include "App/app_power_update.h"
+#include "App/app_upper_input.h"
 #include "Board/board_gpio.h"
 #include "Board/board_debug_rtt.h"
 #include "Board/board_time.h"
@@ -23,7 +24,8 @@ enum {
     RTT_DRIVE_MS = 2200, RTT_INIT_KEEPALIVE_MS = 500, BENCH_KEEP_MS = 350, BENCH_COAST_MS = 800,
     BENCH_MAX_RPM = 900, BENCH_OTHER_MOVING_MS = 30,
     SCUT_BENCH_PROFILE = 8,
-    TARGET_ROTOR_RPM = 300, STOPPED_RPM = 40, MAX_ROTOR_RPM = 18000
+    TARGET_ROTOR_RPM = 300, STOPPED_RPM = 40, MAX_ROTOR_RPM = 18000,
+    MANUAL_MODE_CODE = 2, MANUAL_LEASE_MS = 100
 };
 
 typedef struct {
@@ -33,6 +35,7 @@ typedef struct {
     float filtered_rpm;
     float integral;
     float prev_rpm, prev_derivative;
+    float manual_rpm;
     bool derivative_ready;
     int16_t command_ma;
 } wheel_t;
@@ -59,6 +62,8 @@ static motor_debug_state_t motion;
 static user_switch_t raw_key, running_key;
 static bool raw_mode, mode_active, neutral_seen;
 static bool fault, fault_handled, interrupted, rtt_motion, remote_button_motion;
+static bool manual_armed, manual_active;
+static float manual_yaw;
 static uint8_t init_waiting, init_observed;
 static uint8_t stop_repeats[BOARD_CAN_COUNT];
 static uint32_t mode_at, input_at, motion_at, last_process, last_state, last_angle, last_drive_cycle, last_stop;
@@ -310,6 +315,7 @@ static void begin_stop(uint32_t now)
     neutral_seen = false;
     rtt_motion = false;
     remote_button_motion = false;
+    manual_armed = manual_active = false;
     for (unsigned int i = 0; i < WHEEL_COUNT; ++i) { wheels[i].command_ma = 0; }
     last_stop = now - STOP_PERIOD_MS;
     for (unsigned int bus = 0; bus < BOARD_CAN_COUNT; ++bus) {
@@ -371,6 +377,7 @@ static void begin_motion(motor_debug_state_t action, user_switch_t key, uint32_t
     }
     for (unsigned int i = 0; i < WHEEL_COUNT; ++i) {
         wheels[i].integral = 0.0f;
+        wheels[i].manual_rpm = 0.0f;
         wheels[i].derivative_ready = false;
         wheels[i].prev_derivative = 0.0f;
         if (!steering[i / 2U].calibration[i % 2U].initialized) {
@@ -398,10 +405,10 @@ static int16_t legacy_drive_current(wheel_t *wheel, float dt, const drive_tuning
     return (int16_t)lroundf(output * 1000.0f);
 }
 
-static int16_t scut_drive_current(wheel_t *wheel, float dt, drive_terms_t *terms)
+static int16_t scut_drive_current(wheel_t *wheel, float target_rpm, float dt, drive_terms_t *terms)
 {
     const float measured = wheel->feedback.rpm;
-    float error = ramped_rpm - measured;
+    float error = target_rpm - measured;
     if (fabsf(error) < 5.0f) {
         error = 0.0f;
         wheel->integral = 0.0f;
@@ -447,8 +454,10 @@ static bool send_drive(uint32_t now, uint32_t cycles)
     /* 遅れて処理した場合は最新帰還で1回だけ計算し、経過周期を積分とランプに反映する。 */
     const float dt = (float)cycles / (float)APP_CONTROL_FREQUENCY_HZ;
     const drive_tuning_t *tuning = bench_tuning == NULL ? &drive_default : bench_tuning;
-    const float target = running_key == USER_SWITCH_FORWARD ? TARGET_ROTOR_RPM : -TARGET_ROTOR_RPM;
-    ramped_rpm += clamp(target - ramped_rpm, tuning->ramp * dt);
+    if (!manual_active) {
+        const float target = running_key == USER_SWITCH_FORWARD ? TARGET_ROTOR_RPM : -TARGET_ROTOR_RPM;
+        ramped_rpm += clamp(target - ramped_rpm, tuning->ramp * dt);
+    }
     drive_terms_t terms = {0};
     for (unsigned int bus = 0; bus < BOARD_CAN_COUNT; ++bus) {
         uint8_t data[8] = {0};
@@ -456,7 +465,8 @@ static bool send_drive(uint32_t now, uint32_t cycles)
             if (bench_tuning != NULL && i != 0U) { wheels[i].command_ma = 0; }
             else {
                 drive_terms_t *log_terms = bench_tuning != NULL ? &terms : NULL;
-                wheels[i].command_ma = tuning == &drive_default ? scut_drive_current(&wheels[i], dt, log_terms) :
+                float target_rpm = manual_active ? wheels[i].manual_rpm : ramped_rpm;
+                wheels[i].command_ma = tuning == &drive_default ? scut_drive_current(&wheels[i], target_rpm, dt, log_terms) :
                     legacy_drive_current(&wheels[i], dt, tuning, log_terms);
             }
             c610_encode_current(data, i, wheels[i].command_ma);
@@ -480,7 +490,7 @@ static bool send_drive(uint32_t now, uint32_t cycles)
 static bool send_steering(uint32_t now)
 {
     bool control_due = !fresh(now, last_state, STATE_PERIOD_MS);
-    bool angle_due = motion == MOTOR_DEBUG_STEER && !fresh(now, last_angle, ATLAS_PERIOD_MS);
+    bool angle_due = (motion == MOTOR_DEBUG_STEER || manual_active) && !fresh(now, last_angle, ATLAS_PERIOD_MS);
     /* 90度/秒を実経過msで積分し、軸別の許容範囲で目標を止める。 */
     float delta_mrad = (running_key == USER_SWITCH_LEFT ? -1.570796327f : 1.570796327f) *
         (float)(now - last_angle);
@@ -502,13 +512,80 @@ static bool send_steering(uint32_t now)
             uint8_t data[8] = {0};
             for (unsigned int axis = 0; axis < 2U; ++axis) {
                 steer_range_t *range = &steering[bus].range[axis];
-                range->target_mrad = limit_target(range->target_mrad + delta_mrad, range);
+                if (!manual_active) { range->target_mrad = limit_target(range->target_mrad + delta_mrad, range); }
                 atlas_encode_angle(data, axis, (int16_t)lroundf(range->target_mrad));
             }
             if (!board_can_send_immediate((board_can_bus_t)bus, (uint16_t)(0x120U + first), data, 8)) {
                 return false;
             }
         }
+    }
+    return true;
+}
+
+/* G0～G3の接地点、前を+x、左を+y。CANの中立角を0、左旋回を正とする。 */
+static const float manual_x[WHEEL_COUNT] = {0.042f, -0.050f, -0.050f, 0.042f};
+static const float manual_y[WHEEL_COUNT] = {-0.052f, -0.044f, 0.044f, 0.052f};
+static const float rpm_per_mps = 60.0f * 3.3f / (6.283185307f * 0.009f);
+
+static bool manual_targets(const upper_input_t *input, float dt)
+{
+    float angles[WHEEL_COUNT], targets[WHEEL_COUNT];
+    float yaw_numerator = 0.0f, yaw_denominator = 0.0f;
+    for (unsigned int i = 0; i < WHEEL_COUNT; ++i) {
+        angles[i] = steering[i / 2U].axes[i % 2U].angle_mrad * 0.001f;
+        float speed = wheels[i].feedback.rpm / rpm_per_mps;
+        /* 接地点の平均xは−4 mm。中心化して並進の寄与を相殺する。 */
+        float x = manual_x[i] + 0.004f, y = manual_y[i];
+        yaw_numerator += speed * (-y * cosf(angles[i]) + x * sinf(angles[i]));
+        yaw_denominator += x * x + y * y;
+    }
+    manual_yaw = remainderf(manual_yaw + dt * yaw_numerator / yaw_denominator, 6.283185307f);
+    float vx = input->manual_vx_mm_s * 0.001f, vy = input->manual_vy_mm_s * 0.001f;
+    if (input->manual_world) {
+        float c = cosf(manual_yaw), s = sinf(manual_yaw);
+        float forward = c * vx + s * vy;
+        vy = -s * vx + c * vy;
+        vx = forward;
+    }
+    float omega = input->manual_omega_mrad_s * 0.001f;
+    if (input->manual_heading) {
+        float error = remainderf(input->heading_mrad * 0.001f - manual_yaw, 6.283185307f);
+        omega = fabsf(error) < 0.0174533f ? 0.0f :
+            copysignf(fminf(10.0f, sqrtf(2.0f * 50.26548f * fabsf(error))), error);
+    }
+
+    float peak = 5.0f * rpm_per_mps;
+    for (unsigned int i = 0; i < WHEEL_COUNT; ++i) {
+        steer_range_t *range = &steering[i / 2U].range[i % 2U];
+        float x = vx - omega * manual_y[i], y = vy + omega * manual_x[i];
+        float speed = hypotf(x, y);
+        targets[i] = 0.0f;
+        if (speed < 0.001f) { continue; }
+        float angle = 1000.0f * atan2f(y, x);
+        float best = INFINITY, selected = range->target_mrad;
+        float sign = 1.0f;
+        /* 180度刻みの候補を実舵角と比較する。奇数回の反転では駆動も反転する。 */
+        int first = (int)ceilf((range->lower_mrad - angle) / 3141.592654f);
+        int last = (int)floorf((range->upper_mrad - angle) / 3141.592654f);
+        for (int turn = first; turn <= last; ++turn) {
+            float candidate = angle + turn * 3141.592654f;
+            float cost = fabsf(candidate - angles[i] * 1000.0f);
+            if (fabsf(candidate - range->target_mrad) > 87.2665f) { cost += 87.2665f; }
+            if (cost >= best) { continue; }
+            best = cost;
+            selected = candidate;
+            sign = turn % 2 == 0 ? 1.0f : -1.0f;
+        }
+        if (!isfinite(best)) { return false; }
+        range->target_mrad = limit_target(selected, range);
+        float rpm = speed * rpm_per_mps;
+        peak = fmaxf(peak, rpm);
+        targets[i] = sign * rpm * fmaxf(0.0f, cosf(range->target_mrad * 0.001f - angles[i]));
+    }
+    float scale = 5.0f * rpm_per_mps / peak;
+    for (unsigned int i = 0; i < WHEEL_COUNT; ++i) {
+        wheels[i].manual_rpm += clamp(targets[i] * scale - wheels[i].manual_rpm, drive_default.ramp * dt);
     }
     return true;
 }
@@ -638,6 +715,7 @@ void app_motor_debug_rtt_command(const char *command, uint32_t now)
     }
     if (strcmp(command, "stop") == 0) {
         if (motion != MOTOR_DEBUG_OFF) { begin_stop(now); }
+        manual_armed = false;
         board_debug_rtt_write("OK stop\n");
         return;
     }
@@ -674,15 +752,58 @@ static bool motion_released(user_switch_t key, uint32_t now)
     return key != running_key && (motion != MOTOR_DEBUG_INIT || key != USER_SWITCH_NONE);
 }
 
+static void process_manual(uint32_t now, const upper_input_t *input)
+{
+    if (input->stop) {
+        if (manual_active) { begin_stop(now); send_stops(now); }
+        else if (motion_ready(MOTOR_DEBUG_DRIVE, now, true)) { manual_armed = true; }
+        return;
+    }
+    if (!manual_active) {
+        if (!manual_armed || !motion_ready(MOTOR_DEBUG_DRIVE, now, true)) { manual_armed = false; return; }
+        begin_motion(MOTOR_DEBUG_DRIVE, USER_SWITCH_NONE, now);
+        manual_active = true;
+        manual_yaw = 0.0f;
+        for (unsigned int i = 0; i < WHEEL_COUNT; ++i) {
+            steering_t *board = &steering[i / 2U];
+            unsigned int axis = i % 2U;
+            board->range[axis].target_mrad = limit_target(board->axes[axis].angle_mrad, &board->range[axis]);
+        }
+    }
+    uint32_t cycle = app_control_cycle();
+    uint32_t elapsed = cycle - last_drive_cycle;
+    if (elapsed == 0U) { return; }
+    last_drive_cycle = cycle;
+    float dt = (float)elapsed / (float)APP_CONTROL_FREQUENCY_HZ;
+    if (!manual_targets(input, dt) || !send_steering(now) || !send_drive(now, elapsed)) {
+        begin_stop(now);
+        send_stops(now);
+    }
+}
+
+const char *app_motor_manual_status(void)
+{
+    return manual_active ? "ACTIVE" : manual_armed ? "READY" : "WAIT";
+}
+
+int app_motor_manual_yaw_mrad(void)
+{
+    return manual_active ? (int)lroundf(manual_yaw * 1000.0f) : 0;
+}
+
 void app_motor_debug_process(uint32_t now, uint8_t selected, user_switch_t key, bool remote_button)
 {
     if (remote_button_motion && !remote_button) { begin_stop(now); }
     if (app_steer_update_locked() || app_power_update_locked()) {
+        if (manual_active) { begin_stop(now); send_stops(now); }
+        manual_armed = false;
         neutral_seen = false;
         for (unsigned int bus = 0; bus < BOARD_CAN_COUNT; ++bus) { invalidate_range(&steering[bus]); }
         return;
     }
     if (app_board_reset_status() != BOARD_RESET_READY) {
+        if (manual_active) { begin_stop(now); send_stops(now); }
+        manual_armed = false;
         return;
     }
     bool expired = !fresh(now, last_process, LOOP_TIMEOUT_MS);
@@ -702,6 +823,19 @@ void app_motor_debug_process(uint32_t now, uint8_t selected, user_switch_t key, 
     if (fault && !fault_handled) { fault_handled = true; begin_stop(now); }
 
     if (key != raw_key) { raw_key = key; input_at = now; }
+
+    upper_input_t upper = selected == MANUAL_MODE_CODE ? app_upper_input_read(now) : (upper_input_t){0};
+    bool manual_allowed = selected == MANUAL_MODE_CODE && !expired && !fault &&
+        key == USER_SWITCH_NONE && !fresh(now, input_at, DEBOUNCE_MS) &&
+        upper.source == UPPER_RTT && upper.mode == UPPER_RTT_MANUAL && upper.rtt.age_ms < MANUAL_LEASE_MS &&
+        power_board_battery_fresh(now) && power_board_supply_on() &&
+        steering[0].range_step == RANGE_READ_COUNT && steering[1].range_step == RANGE_READ_COUNT &&
+        motion_ready(MOTOR_DEBUG_DRIVE, now, false);
+    if (!manual_allowed || (manual_active && interrupted)) {
+        if (manual_active) { begin_stop(now); }
+        manual_armed = false;
+        manual_allowed = false;
+    }
 
     if (motion != MOTOR_DEBUG_OFF) {
         bool init_finished = motion == MOTOR_DEBUG_INIT &&
@@ -729,6 +863,10 @@ void app_motor_debug_process(uint32_t now, uint8_t selected, user_switch_t key, 
     if (fault || any_stop_pending()) { return; }
     if (motion == MOTOR_DEBUG_OFF && (mode_active || selected <= 2U || selected == 8U)) {
         read_ranges(now);
+    }
+    if (manual_allowed && (manual_active || motion == MOTOR_DEBUG_OFF)) {
+        process_manual(now, &upper);
+        return;
     }
     if (!mode_active) { return; }
     if (motion == MOTOR_DEBUG_OFF && !fresh(now, input_at, DEBOUNCE_MS)) {

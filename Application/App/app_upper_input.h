@@ -6,7 +6,7 @@
 #include <stdint.h>
 
 typedef enum { UPPER_NONE, UPPER_CM4, UPPER_RTT } upper_source_t;
-enum { UPPER_PACKET_SIZE = 64 };
+enum { UPPER_PACKET_SIZE = 64, UPPER_RTT_MANUAL = 6 };
 typedef struct {
     uint32_t accepted, rejected, age_ms;
     unsigned int hz;
@@ -20,6 +20,8 @@ typedef struct {
     uint16_t vision_age_ms, latency_ms;
     int32_t speed_mm_s, heading_mrad;
     int32_t wheel_mm_s[4], steer_mrad[4];
+    int32_t manual_vx_mm_s, manual_vy_mm_s, manual_omega_mrad_s;
+    bool manual_world, manual_heading;
 } upper_input_t;
 
 void app_upper_input_init(void);

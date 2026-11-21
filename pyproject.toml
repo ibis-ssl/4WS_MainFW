@@ -26,8 +26,8 @@ requires = ["setuptools>=64"]
 build-backend = "setuptools.build_meta"
 
 [tool.setuptools]
-package-dir = {"" = "Script", main_rtt = "Tool/main_rtt", main_diagnostics = "Tool/diagnostics", chassis_sim = "Tool/simulation/chassis_sim"}
-packages = ["main_rtt", "main_diagnostics", "chassis_sim"]
+package-dir = {"" = "Script", main_rtt = "Tool/main_rtt", main_diagnostics = "Tool/diagnostics", chassis_sim = "Tool/simulation/chassis_sim", ui_shared = "Tool/ui_shared"}
+packages = ["main_rtt", "main_diagnostics", "chassis_sim", "ui_shared"]
 py-modules = ["main_debug_rtt"]
 
 [tool.setuptools.package-data]

@@ -50,7 +50,7 @@ C610の帰還速度はローターrpm。本機の3.3:1・半径9 mmでは、車�
 |---|---|
 | 機体設定、前後運動学、制御、剛体・接触・状態 | [core.py](../../Tool/simulation/chassis_sim/core.py) の `Config`、`Command`、`Simulator.reset/step/snapshot`、`inverse_kinematics`、`select_angle` |
 | シナリオと固定プロファイル | [scenarios.py](../../Tool/simulation/chassis_sim/scenarios.py)、[profiles.py](../../Tool/simulation/chassis_sim/profiles.py)、[recorded_profiles.py](../../Tool/simulation/chassis_sim/recorded_profiles.py) |
-| CLI、ログ、GUI | [cli.py](../../Tool/simulation/chassis_sim/cli.py)、[recording.py](../../Tool/simulation/chassis_sim/recording.py)、[gui.py](../../Tool/simulation/chassis_sim/gui.py)、[rendering.py](../../Tool/simulation/chassis_sim/rendering.py)、[mouse_pad.py](../../Tool/simulation/chassis_sim/mouse_pad.py) |
+| CLI、ログ、GUI | [cli.py](../../Tool/simulation/chassis_sim/cli.py)、[recording.py](../../Tool/simulation/chassis_sim/recording.py)、[gui.py](../../Tool/simulation/chassis_sim/gui.py)、[rendering.py](../../Tool/simulation/chassis_sim/rendering.py)、[共通の速度パッド](../../Tool/ui_shared/velocity_pad.py) |
 
 計算は壁時計を使わない固定刻み。GUIはイベントごとの処理時間を制限し、遅延時は未処理時間を持ち越す。描画用の間引きは記録周期と独立している。コア変更後は、座標・力とモーメントの釣り合い、正負と操舵端、電流・摩擦制約、接触の散逸、刻み半減時の収束、再現性をテストし、CLIとGUIの両方で同じモデルを実行する。[検証コマンド](../chassis_simulator.md#sslプロファイルと検証)
 
