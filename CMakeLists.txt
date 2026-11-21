@@ -53,6 +53,8 @@ target_sources(${CMAKE_PROJECT_NAME} PRIVATE
     Application/App/app_power_update.c
     Application/App/app_steer_update.c
     Application/App/app_monitor.c
+    Application/App/app_oled_pages.c
+    Application/App/app_upper_input.c
     Application/App/app_motor_debug.c
     Application/App/app_control.c
     Application/Board/board_buzzer.c

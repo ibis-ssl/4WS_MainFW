@@ -1,0 +1,102 @@
+/* 上位指令の受信統計と入力元選択。ローカル試験やCAN出力には介入しない。 */
+#include "App/app_upper_input.h"
+#include <string.h>
+
+enum { SOURCE_TIMEOUT_MS = 250, RATE_BUCKET_MS = 100, RATE_BUCKETS = 10 };
+typedef struct {
+    uint32_t at, count;
+} rate_bucket_t;
+typedef struct {
+    bool seen, pickable;
+    uint32_t at, accepted, rejected;
+    uint8_t data[UPPER_PACKET_SIZE];
+    rate_bucket_t rate[RATE_BUCKETS];
+} input_t;
+static input_t cm4, rtt;
+
+void app_upper_input_init(void)
+{
+    cm4 = (input_t){0};
+    rtt = (input_t){0};
+}
+
+static bool fresh(const input_t *input, uint32_t now)
+{
+    return input->seen && now - input->at < SOURCE_TIMEOUT_MS;
+}
+
+static uint16_t be16(const uint8_t *data)
+{
+    return (uint16_t)((uint16_t)data[0] << 8U) | data[1];
+}
+
+bool app_upper_input_accept(upper_source_t source, const uint8_t *data, size_t size, uint32_t now)
+{
+    if (source != UPPER_CM4 && source != UPPER_RTT) { return false; }
+    input_t *input = source == UPPER_CM4 ? &cm4 : &rtt;
+    if (!data || size != UPPER_PACKET_SIZE || data[0] != 0xFEU ||
+        (data[23] != 3U && data[23] != 5U) || (data[22] & 0xF4U) != 0U) {
+        input->rejected++;
+        return false;
+    }
+    if (data[23] == 5U) {
+        for (unsigned int i = 24; i < 40U; i += 2U) {
+            if (be16(data + i) == UINT16_MAX) { input->rejected++; return false; }
+        }
+    }
+    uint32_t start = now - now % RATE_BUCKET_MS;
+    rate_bucket_t *bucket = &input->rate[(start / RATE_BUCKET_MS) % RATE_BUCKETS];
+    if (bucket->at != start) { *bucket = (rate_bucket_t){.at = start}; }
+    bucket->count++;
+    input->at = now;
+    input->accepted++;
+    input->seen = true;
+    memcpy(input->data, data, size);
+    /* RTT引継ぎ前のCM4指令を再利用すると、意図しない再開につながる。 */
+    if (source == UPPER_RTT) { cm4.pickable = false; }
+    else { cm4.pickable = !fresh(&rtt, now); }
+    return true;
+}
+
+static upper_link_t link_status(const input_t *input, uint32_t now)
+{
+    upper_link_t link = {.accepted = input->accepted, .rejected = input->rejected,
+                         .age_ms = input->seen ? now - input->at : UINT32_MAX};
+    uint32_t window = RATE_BUCKETS * RATE_BUCKET_MS;
+    for (unsigned int i = 0; i < RATE_BUCKETS; ++i) {
+        if (now - input->rate[i].at < window) { link.hz += input->rate[i].count; }
+    }
+    return link;
+}
+
+upper_input_t app_upper_input_read(uint32_t now)
+{
+    upper_input_t out = {.cm4 = link_status(&cm4, now), .rtt = link_status(&rtt, now)};
+    const uint8_t *data;
+    if (fresh(&rtt, now)) { out.source = UPPER_RTT; data = rtt.data; }
+    else if (cm4.pickable && fresh(&cm4, now)) { out.source = UPPER_CM4; data = cm4.data; }
+    else { return out; }
+    out.mode = data[23];
+    out.kick = data[10];
+    out.dribble = data[11];
+    out.stop = (data[22] & 8U) != 0U;
+    out.vision = (data[22] & 1U) != 0U;
+    out.vision_x_mm = (int32_t)be16(data + 2) - 32767;
+    out.vision_y_mm = (int32_t)be16(data + 4) - 32767;
+    out.vision_yaw_raw = (int32_t)be16(data + 6) - 32767;
+    out.vision_age_ms = be16(data + 20);
+    out.latency_ms = be16(data + 18);
+    out.heading_mrad = ((int32_t)be16(data + 8) - 32767) * 3142 / 32767;
+    if (out.mode == 5U) {
+        for (unsigned int i = 0; i < 4U; ++i) {
+            out.wheel_mm_s[i] = (int32_t)be16(data + 24 + 4U*i) - 32767;
+            out.steer_mrad[i] = ((int32_t)be16(data + 26 + 4U*i) - 32767) * 31416 / 32767;
+            out.drive |= (uint8_t)(out.wheel_mm_s[i] != 0);
+        }
+        out.steer = 1;
+    } else {
+        out.speed_mm_s = (int32_t)be16(data + 24) - 32767;
+        out.drive = (uint8_t)(out.speed_mm_s != 0);
+    }
+    return out;
+}

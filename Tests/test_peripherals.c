@@ -191,6 +191,22 @@ static void test_oled(void)
     display_address=0x3C; assert(oled_init());
     mock_ipsr=1; uint8_t byte=0; assert(!board_oled_i2c_write(0x3C,false,&byte,1)); mock_ipsr=0;
 }
+
+void mock_oled_enable(void) { display_address = 0x3C; }
+
+void assert_oled_row(unsigned int index, const char *expected)
+{
+    uint8_t actual[126];
+    oled_status_t status;
+    oled_get_status(&status);
+    while (status.busy) { oled_process(); oled_get_status(&status); }
+    memcpy(actual, display_ram[index] + 2, sizeof(actual));
+    assert(strlen(expected) <= 21U);
+    assert(oled_begin() && oled_text((uint8_t)index, 0, expected) && oled_commit());
+    do { oled_process(); oled_get_status(&status); } while (status.busy);
+    if (memcmp(actual, display_ram[index] + 2, sizeof(actual)) != 0) { fprintf(stderr, "OLED%u expected %s\n", index, expected); }
+    assert(memcmp(actual, display_ram[index] + 2, sizeof(actual)) == 0);
+}
 void test_peripherals(void)
 {
     test_orion(); test_imu(); test_imu_startup_calibration(); test_oled();

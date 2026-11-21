@@ -21,6 +21,8 @@
 #include "App/app_steer_update.h"
 #include "App/app_power_features.h"
 #include "App/app_power_update.h"
+#include "App/app_oled_pages.h"
+#include "App/app_upper_input.h"
 #include "Board/board_gpio.h"
 
 static uint32_t led_sequence_ms;
@@ -59,6 +61,8 @@ bool app_init(void)
     app_board_reset_start(now);
     power_board_supply_start(now);
     app_power_features_start(now);
+    app_oled_pages_init();
+    app_upper_input_init();
     led_sequence_begin();
     app_monitor_init();
     if (!board_control_timer_start(APP_CONTROL_FREQUENCY_HZ, app_control_step)) { return false; }
@@ -78,6 +82,7 @@ void app_process(void)
             bool power_frame = app_power_update_accept((board_can_bus_t)bus, &frame) ||
                 app_power_features_accept((board_can_bus_t)bus, &frame);
             bool motor_frame = app_steer_update_accept((board_can_bus_t)bus, &frame) ||
+                app_oled_pages_accept((board_can_bus_t)bus, &frame) ||
                 app_motor_debug_accept_temperature((board_can_bus_t)bus, &frame) ||
                 (ready && app_motor_debug_accept((board_can_bus_t)bus, &frame));
             if (!ready) { app_board_reset_accept((board_can_bus_t)bus, &frame); }
@@ -89,10 +94,12 @@ void app_process(void)
     app_board_reset_process(board_millis());
     if (power_board_supply_fault()) { app_motor_debug_latch_fault(); }
     app_host_rtt_process();
-    app_motor_debug_process();
     uint32_t now = board_millis();
+    uint8_t mode = user_mode_code();
+    user_switch_t pressed = user_switch_read();
+    app_motor_debug_process(now, mode, pressed);
     const bool power_update = app_power_update_locked();
-    app_power_features_process(now, power_update || app_steer_update_locked());
+    app_power_features_process(now, power_update || app_steer_update_locked(), mode, pressed);
     /* ステア更新時は給電を維持し、電源自身の更新時は出力を切る。 */
     bool allowed = !power_update && app_board_reset_power_allowed(now) &&
                    app_motor_debug_status() != MOTOR_DEBUG_FAULT;
@@ -102,6 +109,7 @@ void app_process(void)
     app_power_features_publish_fault();
     app_power_update_process(now);
     app_steer_update_process(now);
+    app_oled_pages_process(now, mode, pressed);
     /* 更新応答の回収を優先し、同期I2C転送をFlash書込み中に挟まない。 */
     if (app_steer_update_status().state == STEER_UPDATE_RUNNING || app_power_update_quiet()) { return; }
     app_monitor_process();

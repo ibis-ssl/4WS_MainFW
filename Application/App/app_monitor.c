@@ -1,15 +1,13 @@
 /* 機器取得・表示はmainで行い、500 Hz制御IRQへ待機を持ち込まない。 */
 #include "App/app_monitor.h"
-#include "App/app_motor_debug.h"
+#include "App/app_oled_pages.h"
 #include "Board/board_time.h"
 #include "Board/board_user_adc.h"
 #include "Board/board_control_timer.h"
-#include "Board/board_gpio.h"
-#include "Device/user_switch.h"
 #include "Device/imu.h"
 #include "Device/oled.h"
 #include "Device/orion_can.h"
-#include <stdio.h>
+#include <stddef.h>
 volatile app_monitor_status_t app_monitor_status = {.magic = 0x34575331U};
 static uint32_t report_ms, retry_ms;
 void app_monitor_init(void)
@@ -66,45 +64,6 @@ void app_monitor_process(void)
     app_monitor_status.control_max_cycles = timer.max_execution_cycles;
     app_monitor_status.sequence++;
     if (!oled_begin()) { return; }
-    char line[32];
-    motor_debug_state_t motor = app_motor_debug_status();
-    if (motor == MOTOR_DEBUG_OFF) {
-        (void)oled_text(0, 0, "4WS RX DIAGNOSTICS");
-    } else {
-        static const char *const states[] = {"", "WAIT", "READY", "STEER", "DRIVE", "INIT", "STOP", "FAULT"};
-        (void)snprintf(line, sizeof(line), "MOTOR ALL %s", states[motor]);
-        (void)oled_text(0, 0, line);
-    }
-    for (unsigned int bus = 0; bus < 2U; ++bus) {
-        (void)snprintf(line, sizeof(line), "CAN%u RX %lu", bus + 1U, (unsigned long)app_monitor_status.can_rx[bus]);
-        (void)oled_text((uint8_t)(bus + 1U), 0, line);
-    }
-    (void)snprintf(line, sizeof(line), "IMU %s WHO %02X", imu.valid ? "OK" : "WAIT", imu.who_am_i);
-    (void)oled_text(3, 0, line);
-    (void)snprintf(line, sizeof(line), "AZ %d GZ %d", imu.raw_accel[2], imu.raw_gyro[2]);
-    (void)oled_text(4, 0, line);
-    /* GPIOはHigh=1/Low=0。DIPの並びはラベル順で、選択コードへの反転は行わない。 */
-    char dip[5] = {0}, extra[4] = {0}, buttons[6] = {0};
-    for (unsigned int i = 0; i < 4U; ++i) {
-        bool high;
-        dip[i] = board_gpio_read_input((board_gpio_input_t)(BOARD_GPIO_INPUT_DIP_0 + i), &high) ? (high ? '1' : '0') : '?';
-    }
-    const board_gpio_input_t inputs[] = {BOARD_GPIO_INPUT_SW_90, BOARD_GPIO_INPUT_SW_1, BOARD_GPIO_INPUT_SW_2};
-    for (unsigned int i = 0; i < 3U; ++i) {
-        bool high;
-        extra[i] = board_gpio_read_input(inputs[i], &high) ? (high ? '1' : '0') : '?';
-    }
-    /* 抵抗ラダーは独立GPIOではない。判定した押下方向だけ0、それ以外は1を表示する。
-     * 複数押下は識別せず、未取得・ADC異常時は各方向を?として示す。 */
-    user_switch_t key = user_switch_decode(sw.raw, app_monitor_status.sw_valid != 0U);
-    for (unsigned int i = 0; i < 5U; ++i) {
-        buttons[i] = key == USER_SWITCH_INVALID ? '?' : ((key & (1U << i)) != 0U ? '0' : '1');
-    }
-    (void)snprintf(line, sizeof(line), "DIP 0123 %s", dip);
-    (void)oled_text(5, 0, line);
-    (void)snprintf(line, sizeof(line), "SW  012  %s", extra);
-    (void)oled_text(6, 0, line);
-    (void)snprintf(line, sizeof(line), "BTN CDRUL %s", buttons);
-    (void)oled_text(7, 0, line);
+    app_oled_pages_draw(now, &imu);
     (void)oled_commit();
 }

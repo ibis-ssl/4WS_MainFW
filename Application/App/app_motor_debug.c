@@ -24,7 +24,7 @@ enum {
 
 typedef struct {
     c610_feedback_t feedback;
-    uint32_t received_ms;
+    uint32_t received_ms, interval_ms;
     uint8_t samples;
     float filtered_rpm;
     float integral;
@@ -41,7 +41,7 @@ typedef struct {
     atlas_axis_calibration_t calibration[2];
     steer_range_t range[2];
     int32_t axis_read[RANGE_FIELD_COUNT];
-    uint32_t feedback_ms, calibration_ms;
+    uint32_t feedback_ms, feedback_interval_ms, calibration_ms;
     uint32_t range_request_ms;
     uint8_t range_step, range_sequence, rpc_offset;
     bool seen, calibrated_message, range_pending;
@@ -156,6 +156,7 @@ bool app_motor_debug_accept(board_can_bus_t bus, const board_can_frame_t *frame)
             interrupted = true;
         }
         atlas_decode_feedback(frame->data, board->axes);
+        board->feedback_interval_ms = board->seen ? at - board->feedback_ms : UINT32_MAX;
         board->feedback_ms = at;
         board->seen = true;
         if (motion == MOTOR_DEBUG_INIT) {
@@ -198,6 +199,7 @@ bool app_motor_debug_accept(board_can_bus_t bus, const board_can_frame_t *frame)
             interrupted = true;
         }
         wheel->feedback = feedback;
+        wheel->interval_ms = continuous ? at - wheel->received_ms : UINT32_MAX;
         wheel->received_ms = at;
         if (!continuous) {
             wheel->samples = 1U;
@@ -223,11 +225,6 @@ bool app_motor_debug_accept_temperature(board_can_bus_t bus, const board_can_fra
         steering_temperature[bus].seen = true;
     }
     return true;
-}
-
-static bool motor_mode_selected(void)
-{
-    return user_mode_code() == DEBUG_MODE_CODE;
 }
 
 static uint16_t state_id(unsigned int bus)
@@ -387,6 +384,12 @@ motor_debug_status_t app_motor_debug_snapshot(uint32_t now)
         .state = app_motor_debug_status(), .mode_active = mode_active,
         .target_rpm = motion == MOTOR_DEBUG_DRIVE ? (int16_t)lroundf(ramped_rpm) : 0,
     };
+    if (result.state == MOTOR_DEBUG_READY && power_board_battery_fresh(now) &&
+        !app_steer_update_locked() && !app_power_update_locked()) {
+        result.can_init = motion_ready(MOTOR_DEBUG_INIT, now, true);
+        result.can_steer = motion_ready(MOTOR_DEBUG_STEER, now, true);
+        result.can_drive = motion_ready(MOTOR_DEBUG_DRIVE, now, true);
+    }
     for (unsigned int i = 0; i < WHEEL_COUNT; ++i) {
         const wheel_t *wheel = &wheels[i];
         const steering_t *board = &steering[i / 2U];
@@ -395,10 +398,14 @@ motor_debug_status_t app_motor_debug_snapshot(uint32_t now)
             .drive_age_ms = wheel->samples != 0U ? now - wheel->received_ms : UINT32_MAX,
             .steer_age_ms = board->seen ? now - board->feedback_ms : UINT32_MAX,
             .cal_age_ms = board->calibrated_message ? now - board->calibration_ms : UINT32_MAX,
+            .drive_interval_ms = wheel->samples >= 2U ? wheel->interval_ms : UINT32_MAX,
+            .steer_interval_ms = board->seen ? board->feedback_interval_ms : UINT32_MAX,
             .drive_rpm = wheel->feedback.rpm, .drive_raw_current = wheel->feedback.raw_current,
             .drive_command_ma = wheel->command_ma,
             .steer_angle_mrad = board->axes[axis].angle_mrad, .steer_current_ma = board->axes[axis].current_ma,
             .steer_target_mrad = (int16_t)lroundf(board->range[axis].target_mrad),
+            .steer_initial_mrad = board->calibration[axis].initial_phase_mrad,
+            .steer_lower_mrad = board->range[axis].lower_mrad, .steer_upper_mrad = board->range[axis].upper_mrad,
             .steer_state = board->calibration[axis].state, .steer_initialized = board->calibration[axis].initialized,
             .drive_fresh = wheel->samples != 0U && fresh(now, wheel->received_ms, DRIVE_TIMEOUT_MS),
             .steer_fresh = board->seen && fresh(now, board->feedback_ms, ATLAS_TIMEOUT_MS),
@@ -500,9 +507,8 @@ static bool motion_released(user_switch_t key, uint32_t now)
     return key != running_key && (motion != MOTOR_DEBUG_INIT || key != USER_SWITCH_NONE);
 }
 
-void app_motor_debug_process(void)
+void app_motor_debug_process(uint32_t now, uint8_t selected, user_switch_t key)
 {
-    uint32_t now = board_millis();
     if (app_steer_update_locked() || app_power_update_locked()) {
         neutral_seen = false;
         for (unsigned int bus = 0; bus < BOARD_CAN_COUNT; ++bus) { invalidate_range(&steering[bus]); }
@@ -513,7 +519,7 @@ void app_motor_debug_process(void)
     }
     bool expired = !fresh(now, last_process, LOOP_TIMEOUT_MS);
     last_process = now;
-    bool mode = motor_mode_selected();
+    bool mode = selected == DEBUG_MODE_CODE;
     if (mode != raw_mode) { raw_mode = mode; mode_at = now; }
     if (!mode && mode_active) { mode_active = false; begin_stop(now); }
     if (mode && !mode_active && !fresh(now, mode_at, DEBOUNCE_MS)) {
@@ -527,7 +533,6 @@ void app_motor_debug_process(void)
     }
     if (fault && !fault_handled) { fault_handled = true; begin_stop(now); }
 
-    user_switch_t key = user_switch_read();
     if (key != raw_key) { raw_key = key; input_at = now; }
 
     if (motion != MOTOR_DEBUG_OFF) {
@@ -538,9 +543,11 @@ void app_motor_debug_process(void)
     }
     send_stops(now);
     if (!power_board_battery_fresh(now)) { neutral_seen = false; return; }
-    if (!mode_active || fault || any_stop_pending()) { return; }
-
-    if (motion == MOTOR_DEBUG_OFF) { read_ranges(now); }
+    if (fault || any_stop_pending()) { return; }
+    if (motion == MOTOR_DEBUG_OFF && (mode_active || selected <= 2U || selected == 8U)) {
+        read_ranges(now);
+    }
+    if (!mode_active) { return; }
     if (motion == MOTOR_DEBUG_OFF && !fresh(now, input_at, DEBOUNCE_MS)) {
         if (key == USER_SWITCH_NONE) {
             neutral_seen = true;

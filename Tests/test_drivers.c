@@ -19,6 +19,9 @@
 #include "App/app_motor_debug.h"
 #include "App/app_power_features.h"
 #include "App/app_power_update.h"
+#include "App/app_upper_input.h"
+#include "App/app_oled_pages.h"
+#include "Device/oled.h"
 #include "Board/board_gpio.h"
 #include "Device/orion_can.h"
 #include "Board/board_control_timer.h"
@@ -510,6 +513,7 @@ static bool inject_range_reply(unsigned int bus)
 }
 
 static bool mock_power_silent;
+static uint8_t mock_initial_angle;
 static void motor_ticks(unsigned int ms, uint16_t key_adc, bool c610_can2, uint8_t calibration_state)
 {
     while (ms-- != 0U) {
@@ -521,7 +525,7 @@ static void motor_ticks(unsigned int ms, uint16_t key_adc, bool c610_can2, uint8
             can_free[bus] = 3;
             const uint16_t first = (uint16_t)(2U * bus);
             if (mock_tick % 10U == 0U) {
-                uint8_t cal[8] = {0,0,1,3,0,0,1,3};
+                uint8_t cal[8] = {mock_initial_angle,0,1,3,0,0,1,3};
                 if (calibration_state == 2U) {
                     cal[1] = 0x80;
                     cal[2] = 0;
@@ -932,6 +936,9 @@ static void test_power_bench(void)
     unsigned int shot_count = can_sent_count[1];
     motor_ticks(35, 0, true, 3);
     for (unsigned int i = shot_count; i < can_sent_count[1]; ++i) { assert(sent[1][i].id != 0x110); }
+    motor_ticks(2, 3500, true, 3);
+    assert(app_power_features_bench_idle());
+    assert(latest_tx(1, 0x110)->data[0] == 1U && latest_tx(1, 0x110)->data[1] == 0U);
     mock_gpio_low = 0;
     motor_ticks(30, 4095, true, 3);
     assert(latest_tx(1, 0x110)->data[0] == 1U && latest_tx(1, 0x110)->data[1] == 0U);
@@ -958,7 +965,69 @@ static void test_power_bench(void)
     assert(latest_tx(1, 0x010)->data[1] == 0U);
     const unsigned int reset_at = can_sent_count[1];
     motor_ticks(510, 0, true, 3);
+    assert(can_sent_count[1] >= reset_at && latest_tx(1, 0x001) < &sent[1][reset_at]);
+    mock_gpio_low = 9;
+    motor_ticks(70, 4095, true, 3);
+    motor_ticks(510, 0, true, 3);
     assert(latest_tx(1, 0x001) >= &sent[1][reset_at]);
+}
+
+static void test_upper_oled(void)
+{
+    void mock_oled_enable(void);
+    void assert_oled_row(unsigned int index, const char *expected);
+    mock_oled_enable();
+    assert(app_init());
+    motor_ticks(720, 4095, true, 3);
+    assert(app_board_reset_status() == BOARD_RESET_READY);
+    assert_oled_row(0, "M0 UPPER NONE");
+    uint8_t data[UPPER_PACKET_SIZE] = {[0] = 0xFE, [10] = 20, [11] = 5, [20] = 0, [21] = 12,
+                                      [22] = 1, [23] = 3, [24] = 0x80, [25] = 0};
+    assert(app_upper_input_accept(UPPER_CM4, data, sizeof(data), mock_tick));
+    assert(app_upper_input_read(mock_tick).source == UPPER_CM4);
+    char command[134] = "cmd ";
+    for (unsigned int i = 0; i < sizeof(data); ++i) { (void)snprintf(command + 4 + 2*i, 3, "%02x", data[i]); }
+    command[132] = '\n';
+    rtt_input = command;
+    motor_ticks(200, 4095, true, 3);
+    assert(strcmp(rtt_output, "OK cmd\n") == 0);
+    assert_oled_row(0, "M0 UPPER RTT");
+    /* RTT保持中に着いたCM4指令は、RTT期限切れ後に流用しない。 */
+    assert(app_upper_input_accept(UPPER_CM4, data, sizeof(data), mock_tick));
+    motor_ticks(70, 4095, true, 3);
+    assert(app_upper_input_read(mock_tick).source == UPPER_NONE);
+    assert(app_upper_input_accept(UPPER_CM4, data, sizeof(data), mock_tick));
+    upper_input_t upper = app_upper_input_read(mock_tick);
+    assert(upper.source == UPPER_CM4 && upper.cm4.hz == 3U && upper.rtt.hz == 1U);
+    assert(upper.vision && upper.vision_age_ms == 12U && upper.speed_mm_s == 1 && upper.kick == 20U);
+    rtt_input = "cmd 0\n";
+    motor_ticks(1, 4095, true, 3);
+    assert(strcmp(rtt_output, "REJECT cmd\n") == 0 && app_upper_input_read(mock_tick).rtt.rejected == 1U);
+
+    motor_ticks(40, 3500, true, 3); /* 概要から左へ、FWページへ直接移動 */
+    assert(latest_tx(0, 0x610U)->data[0] == 4U && latest_tx(1, 0x600U)->data[0] == 4U);
+    assert(latest_tx(1, 0x611U)->data[0] == 100U);
+    const uint8_t steer0[] = {4,0,0,0,0x78,0x56,0x34,0x12};
+    const uint8_t steer1[] = {4,0,0,0,0x12,0x34,0x56,0x78};
+    const uint8_t power[] = {0x10,0,0,0,0xF0,0,0,0};
+    inject(0, 0x612U, steer0);
+    inject(1, 0x602U, steer1);
+    inject(1, 0x6C4U, power);
+    HAL_FDCAN_RxFifo0Callback(&hfdcan1, 0);
+    HAL_FDCAN_RxFifo0Callback(&hfdcan2, 0);
+    rx_position[0] = rx_position[1] = 0;
+    motor_ticks(190, 4095, true, 3);
+    assert_oled_row(5, "PWR ID  00000010");
+    motor_ticks(40, 3500, true, 3);
+    motor_ticks(190, 4095, true, 3);
+    assert_oled_row(2, "S0 CRC 12345678");
+    mock_gpio_low = 8U;
+    mock_initial_angle = 123;
+    motor_ticks(220, 3500, true, 3);
+    assert_oled_row(0, "M8 STEER CAL MRAD");
+    /* ページ送りのボタンを押したままモードを変えても、固定画面を維持する。 */
+    motor_ticks(160, 3500, true, 3);
+    assert_oled_row(2, "G0    123 S3");
 }
 
 static uint32_t power_word(const uint8_t *data)
@@ -1062,6 +1131,7 @@ int main(int argc, char **argv)
     if (argc>1 && strcmp(argv[1],"update")==0) { test_steer_update(); puts("PASS: steering temperatures and RTT-to-CAN firmware update"); return 0; }
     if (argc>1 && strcmp(argv[1],"power")==0) { test_power_supply(); puts("PASS: power keepalive, HV standby and shutdown"); return 0; }
     if (argc>1 && strcmp(argv[1],"power-bench")==0) { test_power_bench(); puts("PASS: power limits, mouse and kicker mode interlock"); return 0; }
+    if (argc>1 && strcmp(argv[1],"upper-oled")==0) { test_upper_oled(); puts("PASS: SW7, RTT priority, firmware IDs and OLED pages"); return 0; }
     if (argc>1 && strcmp(argv[1],"power-fw")==0) { test_power_firmware(); puts("PASS: power firmware update, recovery after lost block ACK and boot verification"); return 0; }
     test_can(); test_uart(); test_adc_switch(); test_buzzer(); test_power();
     test_control_timer();

@@ -41,6 +41,13 @@ app_board_reset_status_t app_board_reset_status(void)
     return status;
 }
 
+bool app_board_reset_steer_offset(board_can_bus_t bus, uint8_t *offset)
+{
+    if ((unsigned int)bus >= BOARD_CAN_COUNT || boards[bus].phase != BOARD_DONE) { return false; }
+    *offset = boards[bus].offset;
+    return true;
+}
+
 bool app_board_reset_power_allowed(uint32_t now)
 {
     return status != BOARD_RESET_FAILED && power_submitted && now - power_at >= POWER_SETTLE_MS &&

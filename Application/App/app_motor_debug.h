@@ -2,6 +2,7 @@
 #define APP_MOTOR_DEBUG_H
 
 #include "Board/board_can.h"
+#include "Device/user_switch.h"
 
 typedef enum {
     MOTOR_DEBUG_OFF, MOTOR_DEBUG_WAIT, MOTOR_DEBUG_READY, MOTOR_DEBUG_STEER,
@@ -19,14 +20,16 @@ steer_temperature_t app_motor_debug_temperature(uint32_t now);
 void app_motor_debug_rtt_command(const char *command);
 bool app_motor_debug_idle(void);
 void app_motor_debug_latch_fault(void);
-void app_motor_debug_process(void);
+void app_motor_debug_process(uint32_t now, uint8_t selected, user_switch_t key);
 motor_debug_state_t app_motor_debug_status(void);
 
 /* UART診断用の最新値。受信済み、鮮度、軸状態で数値の有効性を判定する。 */
 typedef struct {
     uint32_t drive_age_ms, steer_age_ms, cal_age_ms;
+    uint32_t drive_interval_ms, steer_interval_ms;
     int16_t drive_rpm, drive_raw_current, drive_command_ma;
     int16_t steer_angle_mrad, steer_target_mrad;
+    int16_t steer_initial_mrad, steer_lower_mrad, steer_upper_mrad;
     uint16_t steer_current_ma;
     uint8_t steer_state;
     bool drive_fresh, steer_fresh, cal_fresh, steer_initialized, steer_target_valid;
@@ -36,6 +39,7 @@ typedef struct {
     motor_debug_state_t state;
     int16_t target_rpm;
     bool mode_active;
+    bool can_init, can_steer, can_drive;
 } motor_debug_status_t;
 motor_debug_status_t app_motor_debug_snapshot(uint32_t now);
 

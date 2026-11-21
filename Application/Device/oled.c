@@ -30,6 +30,7 @@ static const uint8_t letters[26][5] = {
 static void glyph(char ch, uint8_t *out)
 {
     memset(out, 0, 6);
+    if (ch >= 'a' && ch <= 'z') { ch = (char)(ch - 'a' + 'A'); }
     if (ch >= '0' && ch <= '9') { memcpy(out, digits[ch - '0'], 5); }
     else if (ch >= 'A' && ch <= 'Z') { memcpy(out, letters[ch - 'A'], 5); }
     else if (ch == '-') { out[1]=out[2]=out[3]=8; }

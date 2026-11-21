@@ -3,6 +3,7 @@
 #include "App/app_motor_debug.h"
 #include "App/app_power_update.h"
 #include "App/app_steer_update.h"
+#include "App/app_upper_input.h"
 #include "Board/board_debug_rtt.h"
 #include "Board/board_time.h"
 #include <stdio.h>
@@ -101,6 +102,21 @@ static void power_command(const char *line)
 
 static void dispatch(const char *line)
 {
+    if (strncmp(line, "cmd ", 4) == 0) {
+        const char *hex = line + 4;
+        uint8_t data[UPPER_PACKET_SIZE];
+        size_t size = 0;
+        if (strlen(hex) == 2U * sizeof(data)) {
+            for (; size < sizeof(data); ++size) {
+                int high = hex_digit(hex[2U * size]), low = hex_digit(hex[2U * size + 1U]);
+                if (high < 0 || low < 0) { break; }
+                data[size] = (uint8_t)(high * 16 + low);
+            }
+        }
+        bool ok = app_upper_input_accept(UPPER_RTT, data, size, board_millis());
+        board_debug_rtt_write(ok ? "OK cmd\n" : "REJECT cmd\n");
+        return;
+    }
     if (strncmp(line, "pwr_", 4) == 0) { power_command(line); return; }
     if (strcmp(line, "temp") == 0) {
         steer_temperature_t value = app_motor_debug_temperature(board_millis());

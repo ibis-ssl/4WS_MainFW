@@ -9,14 +9,17 @@
 #include <string.h>
 
 enum { DRIBBLER_MODE = 4, KICKER_AUTO = 5, KICKER_MANUAL = 6, DEBOUNCE_MS = 30,
-       TELEMETRY_MS = 200, HOLD_RESET_MS = 500, ARM_LIMIT_MS = 15000, KICK_INTERVAL_MS = 500 };
+       FAULT_MODE = 9, TELEMETRY_MS = 200, HOLD_RESET_MS = 500, ARM_LIMIT_MS = 15000, KICK_INTERVAL_MS = 500 };
 static uint32_t key_at, mode_at, armed_at, drive_at, last_kick, warn_at;
 static uint8_t mode, notified;
+static uint8_t dribbler_duty_percent;
 static user_switch_t key;
 static bool neutral, press_used, armed, dribbler_active, dribbler_zero_sent, reset_sent;
+static bool fault_reset_neutral;
+static const char *block;
 static app_mouse_status_t mouse;
 static struct { bool seen; uint32_t at; float rps; } dribbler;
-static struct { bool detected; uint32_t at; } ball;
+static struct { bool seen, detected; uint32_t at; } ball;
 
 void app_power_features_start(uint32_t now)
 {
@@ -27,6 +30,9 @@ void app_power_features_start(uint32_t now)
     warn_at = now;
     neutral = press_used = armed = dribbler_active = dribbler_zero_sent = reset_sent = false;
     notified = 0;
+    dribbler_duty_percent = 0;
+    fault_reset_neutral = false;
+    block = "STARTUP";
     mouse = (app_mouse_status_t){0};
 }
 
@@ -49,6 +55,7 @@ bool app_power_features_accept(board_can_bus_t bus, const board_can_frame_t *fra
     } else if (id == 0x204U) {
         dribbler.seen = true; dribbler.at = frame->received_ms; dribbler.rps = value.value[0];
     } else {
+        ball.seen = true;
         ball.detected = value.integer[0] == 1;
         ball.at = frame->received_ms;
     }
@@ -72,6 +79,14 @@ bool app_power_features_dribbler(uint32_t now, float *rps)
 }
 
 bool app_power_features_bench_idle(void) { return !armed && !dribbler_active; }
+
+app_power_test_status_t app_power_features_status(uint32_t now)
+{
+    bool ball_fresh = ball.seen && now - ball.at < TELEMETRY_MS;
+    return (app_power_test_status_t){.armed = armed, .ready = block == NULL,
+        .block = block, .reset_sent = reset_sent, .ball_fresh = ball_fresh,
+        .ball_present = ball_fresh && ball.detected, .dribbler_duty_percent = dribbler_duty_percent};
+}
 
 static bool send_dribbler(float duty)
 {
@@ -105,17 +120,20 @@ static void warnings(uint32_t now)
     }
 }
 
-void app_power_features_process(uint32_t now, bool update_locked)
+void app_power_features_process(uint32_t now, bool update_locked, uint8_t selected, user_switch_t pressed)
 {
-    uint8_t selected = user_mode_code();
-    user_switch_t pressed = user_switch_read();
     bool mode_changed = selected != mode;
-    if (key != pressed) { key = pressed; key_at = now; press_used = false; reset_sent = false; }
-    if (mode_changed) { mode = selected; mode_at = now; neutral = false; }
+    if (key != pressed) { key = pressed; key_at = now; press_used = false; }
+    if (mode_changed) { mode = selected; mode_at = now; neutral = false; reset_sent = false; fault_reset_neutral = false; }
     bool fault = app_motor_debug_status() == MOTOR_DEBUG_FAULT || power_board_supply_fault();
     if (!update_locked) { warnings(now); }
-    if (!update_locked && fault && key == USER_SWITCH_CENTER && now - key_at >= HOLD_RESET_MS && !reset_sent) {
-        reset_sent = power_board_request_reset() != 0U;
+    if (update_locked || !fault) { fault_reset_neutral = false; }
+    if (!update_locked && fault && selected == FAULT_MODE && now - mode_at >= DEBOUNCE_MS) {
+        if (key == USER_SWITCH_NONE && now - key_at >= DEBOUNCE_MS) { fault_reset_neutral = true; }
+        if (key == USER_SWITCH_CENTER && now - key_at >= HOLD_RESET_MS && fault_reset_neutral) {
+            reset_sent = power_board_request_reset() != 0U;
+            if (reset_sent) { fault_reset_neutral = false; }
+        }
     }
     bool interlock = update_locked || fault || app_board_reset_status() != BOARD_RESET_READY ||
                      !power_board_battery_fresh(now) || !power_board_supply_on() || pressed == USER_SWITCH_INVALID;
@@ -125,7 +143,8 @@ void app_power_features_process(uint32_t now, bool update_locked)
     bool kicker_ready = power.capacitor_valid && now - power.capacitor_ms < TELEMETRY_MS &&
                         power.capacitor_voltage <= 110.0f && power.flags_valid &&
                         now - power.flags_ms < TELEMETRY_MS && (power.flags & 0x18U) == 0x18U;
-    if (interlock || mode_changed || !kicker_mode || !kicker_ready || (armed && now - armed_at >= ARM_LIMIT_MS)) {
+    if (interlock || mode_changed || !kicker_mode || !kicker_ready || pressed == USER_SWITCH_LEFT ||
+        (armed && now - armed_at >= ARM_LIMIT_MS)) {
         if (armed) { neutral = false; }
         armed = false;
         power_board_test_stop();
@@ -137,8 +156,20 @@ void app_power_features_process(uint32_t now, bool update_locked)
     if (!drive && dribbler_active) {
         if (pressed == USER_SWITCH_CENTER) { neutral = false; }
         board_can_cancel_immediate_id(BOARD_CAN_1, 0x104U);
-        if (send_dribbler(0.0f)) { dribbler_active = false; }
+        if (send_dribbler(0.0f)) { dribbler_active = false; dribbler_duty_percent = 0; }
     }
+    block = NULL;
+    if (update_locked) { block = "FW UPDATE"; }
+    else if (fault) { block = "FAULT"; }
+    else if (app_board_reset_status() != BOARD_RESET_READY) { block = "STARTUP"; }
+    else if (!power_board_battery_fresh(now)) { block = "POWER NO RX"; }
+    else if (!power_board_supply_on()) { block = "SUPPLY OFF"; }
+    else if (pressed == USER_SWITCH_INVALID) { block = "BTN INVALID"; }
+    else if (!neutral) { block = "RELEASE BTN"; }
+    else if (selected == DRIBBLER_MODE && !app_power_features_dribbler(now, &rps)) { block = "DRIB NO RX"; }
+    else if (kicker_mode && !kicker_ready) { block = "POWER NOT READY"; }
+    else if (armed && power.capacitor_voltage < 90.0f) { block = "CHARGING"; }
+    else if (armed && selected == KICKER_AUTO && !(ball.detected && now - ball.at < TELEMETRY_MS)) { block = "WAIT BALL"; }
     if (interlock || now - mode_at < DEBOUNCE_MS || now - key_at < DEBOUNCE_MS) {
         if (interlock) { neutral = false; }
         return;
@@ -147,7 +178,9 @@ void app_power_features_process(uint32_t now, bool update_locked)
     if (!neutral) { return; }
     bool ball_present = ball.detected && now - ball.at < TELEMETRY_MS;
     if (drive && (!dribbler_active || now - drive_at >= 20U)) {
-        if (send_dribbler(ball_present ? 0.5f : 0.2f)) { dribbler_active = true; drive_at = now; }
+        if (send_dribbler(ball_present ? 0.5f : 0.2f)) {
+            dribbler_active = true; dribbler_duty_percent = ball_present ? 50U : 20U; drive_at = now;
+        }
         else { neutral = false; }
     }
     if (!kicker_mode || !kicker_ready || press_used) { return; }
