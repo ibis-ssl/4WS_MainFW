@@ -8,6 +8,7 @@
 | モーターデバッグの操作、CAN配線、実機結合 | [Atlas／C610結合開発](atlas_bringup.md) |
 | ステア温度の読取りとCM4相当のステアFW更新 | [温度とステアFW更新](steer_fw_update.md) |
 | デバッグUARTのOrion互換項目と4WSで変更する表示 | [Orion出力比較](design/debug_uart_orion.md) |
+| SW7の上位制御・単体試験とOLEDの表示 | [モード・OLED表示設計](design/local_modes_oled.md) |
 | 電源基板のPowerOn継続送信とOrionとの対応 | [Orionの電源CAN](design/orion_power_can.md) |
 | 電源監視、キッカー／ドリブラーの試験、電源FW更新 | [電源基板の操作](power_bringup.md) |
 | ピン・回路、既存ドライバ、診断 | [ハードウェア](hardware.md)、[基礎ドライバ](drivers.md)、[CAN・IMU・OLED](peripherals.md)、[コード階層](architecture.md) |
