@@ -10,6 +10,7 @@
 #include "Protocol/atlas_motor_packet.h"
 #include <math.h>
 #include <stdio.h>
+#include <stdlib.h>
 #include <string.h>
 
 enum {
@@ -18,7 +19,8 @@ enum {
     ATLAS_TIMEOUT_MS = 150, CALIBRATION_TIMEOUT_MS = 2500, DRIVE_TIMEOUT_MS = 50,
     LOOP_TIMEOUT_MS = 100, INITIALIZE_TIMEOUT_MS = 30000,
     RANGE_READ_MS = 50, RANGE_FIELD_COUNT = 3, RANGE_READ_COUNT = 2 * RANGE_FIELD_COUNT,
-    RTT_DRIVE_MS = 2200, RTT_INIT_KEEPALIVE_MS = 500,
+    RTT_DRIVE_MS = 2200, RTT_INIT_KEEPALIVE_MS = 500, BENCH_KEEP_MS = 350, BENCH_COAST_MS = 800,
+    BENCH_MAX_RPM = 900, BENCH_OTHER_MOVING_MS = 30,
     TARGET_ROTOR_RPM = 300, STOPPED_RPM = 40, MAX_ROTOR_RPM = 18000
 };
 
@@ -58,6 +60,34 @@ static uint8_t stop_repeats[BOARD_CAN_COUNT];
 static uint32_t mode_at, input_at, motion_at, last_process, last_state, last_angle, last_drive, last_stop;
 static uint32_t rtt_keep_at;
 static float ramped_rpm;
+typedef struct {
+    float kp, ki, ff_static, ff_speed, ramp, current_limit;
+} drive_tuning_t;
+
+#define DRIVE_BASE {0.00105f, 0.002f, 0.13f, 0.0000273f, 300.0f, 0.5f}
+static const drive_tuning_t drive_default = DRIVE_BASE;
+/* G0だけの比較。通常のボタン運転と従来のRTT driveは既定値を使う。 */
+static const drive_tuning_t bench_profiles[] = {
+    DRIVE_BASE,
+    {0.00105f, 0.0f,   0.13f, 0.0000273f, 300.0f, 0.5f},
+    {0.00105f, 0.002f, 0.0f,  0.0f,       300.0f, 0.5f},
+    {0.00105f, 0.0f,   0.0f,  0.0f,       300.0f, 0.5f},
+    {0.00210f, 0.0f,   0.0f,  0.0f,       300.0f, 0.5f},
+    {0.00105f, 0.0f,   0.0f,  0.0f,       900.0f, 0.5f},
+    {0.00105f, 0.002f, 0.0f,  0.0000273f, 300.0f, 0.5f},
+    {0.00105f, 0.0f,   0.0f,  0.0f,       300.0f, 0.25f},
+};
+#undef DRIVE_BASE
+
+typedef struct { float p, i, ff; } drive_terms_t;
+static const drive_tuning_t *bench_tuning;
+static bool bench_trace;
+static uint32_t bench_stop_ms, bench_log_ms;
+static const char *bench_stop_cause;
+static unsigned int bench_interrupt_axis;
+static int16_t bench_interrupt_rpm;
+static uint8_t bench_other_motion;
+static uint32_t bench_other_motion_at[WHEEL_COUNT];
 static struct {
     int16_t value[2];
     uint32_t at;
@@ -194,8 +224,26 @@ bool app_motor_debug_accept(board_can_bus_t bus, const board_can_frame_t *frame)
         }
         wheel_t *wheel = &wheels[index];
         bool continuous = wheel->samples != 0U && fresh(at, wheel->received_ms, DRIVE_TIMEOUT_MS);
+        int speed_ceiling = bench_tuning == NULL ? MAX_ROTOR_RPM : BENCH_MAX_RPM;
+        bool other_moving = false;
+        if (bench_tuning != NULL && index != 0U) {
+            uint8_t bit = (uint8_t)(1U << index);
+            if (abs(feedback.rpm) <= STOPPED_RPM) { bench_other_motion &= (uint8_t)~bit; }
+            else if (!(bench_other_motion & bit)) {
+                bench_other_motion_at[index] = at;
+                bench_other_motion |= bit;
+                char line[64];
+                (void)snprintf(line, sizeof(line), "BENCH WATCH %lu %u %d\n", (unsigned long)(at - motion_at), index, feedback.rpm);
+                board_debug_rtt_write(line);
+            } else { other_moving = !fresh(at, bench_other_motion_at[index], BENCH_OTHER_MOVING_MS); }
+        }
         if (motion == MOTOR_DEBUG_DRIVE &&
-            (!continuous || feedback.rpm > MAX_ROTOR_RPM || feedback.rpm < -MAX_ROTOR_RPM)) {
+            (!continuous || feedback.rpm > speed_ceiling || feedback.rpm < -speed_ceiling || other_moving)) {
+            if (bench_tuning != NULL && !interrupted) {
+                bench_stop_cause = continuous ? "rpm" : "feedback-gap";
+                bench_interrupt_axis = index;
+                bench_interrupt_rpm = feedback.rpm;
+            }
             interrupted = true;
         }
         wheel->feedback = feedback;
@@ -239,6 +287,14 @@ static bool any_stop_pending(void)
 
 static void begin_stop(uint32_t now)
 {
+    if (bench_tuning != NULL) {
+        char line[100];
+        (void)snprintf(line, sizeof(line), "BENCH STOP %s %u %d\n",
+            bench_stop_cause != NULL ? bench_stop_cause : "requested", bench_interrupt_axis, bench_interrupt_rpm);
+        board_debug_rtt_write(line);
+        bench_tuning = NULL;
+        bench_stop_ms = now;
+    }
     motion = MOTOR_DEBUG_OFF;
     neutral_seen = false;
     rtt_motion = false;
@@ -271,7 +327,7 @@ static bool motion_ready(motor_debug_state_t action, uint32_t now, bool starting
         const atlas_axis_calibration_t *cal = &board->calibration[i % 2U];
         if (!steering_fresh(board, now)) { return false; }
         if ((action != MOTOR_DEBUG_INIT || starting) && cal->state == 2U) { return false; }
-        if ((action == MOTOR_DEBUG_STEER || action == MOTOR_DEBUG_DRIVE) &&
+        if ((action == MOTOR_DEBUG_STEER || (action == MOTOR_DEBUG_DRIVE && bench_tuning == NULL)) &&
             (!cal->initialized || board->axes[i % 2U].angle_mrad == INT16_MIN)) { return false; }
         if (action == MOTOR_DEBUG_STEER && board->range_step != RANGE_READ_COUNT) { return false; }
         if (action == MOTOR_DEBUG_DRIVE) {
@@ -279,6 +335,7 @@ static bool motion_ready(motor_debug_state_t action, uint32_t now, bool starting
             int rpm = wheel->feedback.rpm;
             if (wheel->samples < 3U || !fresh(now, wheel->received_ms, DRIVE_TIMEOUT_MS) ||
                 rpm > MAX_ROTOR_RPM || rpm < -MAX_ROTOR_RPM ||
+                (bench_tuning != NULL && abs(rpm) > BENCH_MAX_RPM) ||
                 (starting && (rpm > STOPPED_RPM || rpm < -STOPPED_RPM ||
                               fabsf(wheel->filtered_rpm) > STOPPED_RPM))) { return false; }
         }
@@ -314,32 +371,52 @@ static float clamp(float value, float limit)
     return fmaxf(-limit, fminf(limit, value));
 }
 
-static int16_t drive_current(wheel_t *wheel, float dt)
+static int16_t drive_current(wheel_t *wheel, float dt, const drive_tuning_t *tuning, drive_terms_t *terms)
 {
     /* PCと同じ回転数PI・フィードフォワード。積分が飽和を深めるときだけ更新を止める。 */
     float error = ramped_rpm - wheel->filtered_rpm;
-    float candidate = clamp(wheel->integral + 0.002f * error * dt, 0.25f);
-    float ff = copysignf(0.13f + 0.0000273f * fabsf(ramped_rpm), ramped_rpm);
-    float unsaturated = ff + 0.00105f * error + candidate;
-    float output = clamp(unsaturated, 0.5f);
+    float candidate = clamp(wheel->integral + tuning->ki * error * dt, 0.25f);
+    float ff = copysignf(tuning->ff_static + tuning->ff_speed * fabsf(ramped_rpm), ramped_rpm);
+    float p = tuning->kp * error;
+    float unsaturated = ff + p + candidate;
+    float output = clamp(unsaturated, tuning->current_limit);
     if (output == unsaturated || output * error <= 0.0f) { wheel->integral = candidate; }
+    if (terms != NULL) { *terms = (drive_terms_t){.p = p, .i = candidate, .ff = ff}; }
     return (int16_t)lroundf(output * 1000.0f);
+}
+
+static void bench_log(uint32_t now, bool driving, drive_terms_t terms)
+{
+    char line[140];
+    const wheel_t *wheel = &wheels[0];
+    int length = snprintf(line, sizeof(line), "BENCH %lu,%u,%d,%d,%d,%d,%d,%d,%d,%d,%d,%d,%d\n",
+        (unsigned long)(now - motion_at), (unsigned)driving, driving ? (int)lroundf(ramped_rpm) : 0,
+        wheel->feedback.rpm, (int)lroundf(wheel->filtered_rpm), wheel->feedback.raw_current,
+        (int)lroundf(terms.p * 1000.0f), (int)lroundf(terms.i * 1000.0f),
+        (int)lroundf(terms.ff * 1000.0f), wheel->command_ma,
+        wheels[1].feedback.rpm, wheels[2].feedback.rpm, wheels[3].feedback.rpm);
+    if (length > 0 && (size_t)length < sizeof(line)) { board_debug_rtt_write(line); }
+    bench_log_ms = now;
 }
 
 static bool send_drive(uint32_t now)
 {
     const float dt = (float)(now - last_drive) * 0.001f;
     last_drive = now;
+    const drive_tuning_t *tuning = bench_tuning == NULL ? &drive_default : bench_tuning;
     const float target = running_key == USER_SWITCH_FORWARD ? TARGET_ROTOR_RPM : -TARGET_ROTOR_RPM;
-    ramped_rpm += clamp(target - ramped_rpm, 300.0f * dt);
+    ramped_rpm += clamp(target - ramped_rpm, tuning->ramp * dt);
+    drive_terms_t terms = {0};
     for (unsigned int bus = 0; bus < BOARD_CAN_COUNT; ++bus) {
         uint8_t data[8] = {0};
         for (unsigned int i = 2U * bus; i < 2U * bus + 2U; ++i) {
-            wheels[i].command_ma = drive_current(&wheels[i], dt);
+            if (bench_tuning != NULL && i != 0U) { wheels[i].command_ma = 0; }
+            else { wheels[i].command_ma = drive_current(&wheels[i], dt, tuning, bench_tuning != NULL ? &terms : NULL); }
             c610_encode_current(data, i, wheels[i].command_ma);
         }
         if (!board_can_send_immediate((board_can_bus_t)bus, 0x200U, data, 8)) { return false; }
     }
+    if (bench_tuning != NULL) { bench_log(now, true, terms); }
     return true;
 }
 
@@ -463,12 +540,40 @@ void app_motor_debug_latch_fault(void)
     fault = true;
 }
 
-void app_motor_debug_rtt_command(const char *command)
+static void start_bench(const char *argument, uint32_t now)
 {
-    uint32_t now = board_millis();
+    if (strlen(argument) != 1U || argument[0] < '0' || argument[0] > '7' || bench_trace ||
+        app_board_reset_status() != BOARD_RESET_READY || app_steer_update_locked() || app_power_update_locked() ||
+        !power_board_battery_fresh(now) || !power_board_supply_on() || user_mode_code() != DEBUG_MODE_CODE ||
+        !app_motor_debug_idle() || !neutral_seen || !mode_active || fault || any_stop_pending()) {
+        board_debug_rtt_write("REJECT bench\n");
+        return;
+    }
+    /* 浮かせたG0の試験では操舵指令を送らず、校正値に依存しない。帰還と故障監視は継続する。 */
+    bench_tuning = &bench_profiles[(unsigned)(argument[0] - '0')];
+    if (!motion_ready(MOTOR_DEBUG_DRIVE, now, true)) {
+        bench_tuning = NULL;
+        board_debug_rtt_write("REJECT bench\n");
+        return;
+    }
+    begin_motion(MOTOR_DEBUG_DRIVE, USER_SWITCH_FORWARD, now);
+    rtt_motion = true;
+    rtt_keep_at = now;
+    neutral_seen = false;
+    bench_trace = true;
+    bench_stop_cause = NULL;
+    bench_interrupt_axis = 0U;
+    bench_interrupt_rpm = 0;
+    bench_other_motion = 0;
+    board_debug_rtt_write("OK bench\n");
+}
+
+void app_motor_debug_rtt_command(const char *command, uint32_t now)
+{
     if (strcmp(command, "status") == 0) { rtt_status(now); return; }
+    if (strncmp(command, "bench ", 6) == 0) { start_bench(command + 6, now); return; }
     if (strcmp(command, "keep") == 0) {
-        if (rtt_motion && motion == MOTOR_DEBUG_INIT) { rtt_keep_at = now; }
+        if (rtt_motion && (motion == MOTOR_DEBUG_INIT || bench_tuning != NULL)) { rtt_keep_at = now; }
         return;
     }
     if (strcmp(command, "stop") == 0) {
@@ -482,7 +587,7 @@ void app_motor_debug_rtt_command(const char *command)
     motor_debug_state_t action = initialize ? MOTOR_DEBUG_INIT : MOTOR_DEBUG_DRIVE;
     if (app_board_reset_status() != BOARD_RESET_READY || app_steer_update_locked() || app_power_update_locked() ||
         !power_board_battery_fresh(now) ||
-        !app_motor_debug_idle() || !neutral_seen || !mode_active || fault || any_stop_pending() ||
+        !app_motor_debug_idle() || !neutral_seen || !mode_active || fault || any_stop_pending() || bench_trace ||
         !motion_ready(action, now, true)) {
         board_debug_rtt_write(initialize ? "REJECT init\n" : "REJECT drive\n");
         return;
@@ -503,6 +608,7 @@ static bool motion_released(user_switch_t key, uint32_t now)
         bool timed_out = motion == MOTOR_DEBUG_INIT ?
             !fresh(now, rtt_keep_at, RTT_INIT_KEEPALIVE_MS) :
             !fresh(now, motion_at, RTT_DRIVE_MS);
+        if (bench_tuning != NULL && !fresh(now, rtt_keep_at, BENCH_KEEP_MS)) { timed_out = true; }
         return key != USER_SWITCH_NONE || timed_out;
     }
     return key != running_key && (motion != MOTOR_DEBUG_INIT || key != USER_SWITCH_NONE);
@@ -540,10 +646,25 @@ void app_motor_debug_process(uint32_t now, uint8_t selected, user_switch_t key, 
     if (motion != MOTOR_DEBUG_OFF) {
         bool init_finished = motion == MOTOR_DEBUG_INIT &&
             (init_waiting == 0U || !fresh(now, motion_at, INITIALIZE_TIMEOUT_MS));
-        if (expired || interrupted || !power_board_battery_fresh(now) || motion_released(key, now) || init_finished ||
-            !motion_ready(motion, now, false)) { begin_stop(now); }
+        const char *cause = NULL;
+        if (expired) { cause = "loop-timeout"; }
+        else if (interrupted) { cause = bench_stop_cause != NULL ? bench_stop_cause : "interrupted"; }
+        else if (!power_board_battery_fresh(now)) { cause = "power-stale"; }
+        else if (motion_released(key, now)) {
+            cause = key != USER_SWITCH_NONE ? "button" : fresh(now, motion_at, RTT_DRIVE_MS) ? "keep-timeout" : "complete";
+        }
+        else if (init_finished) { cause = "init-finished"; }
+        else if (!motion_ready(motion, now, false)) { cause = "feedback-stale"; }
+        if (cause != NULL) { bench_stop_cause = cause; begin_stop(now); }
     }
     send_stops(now);
+    if (bench_trace && bench_tuning == NULL && !fresh(now, bench_log_ms, DRIVE_PERIOD_MS)) {
+        if (!fresh(now, bench_stop_ms, BENCH_COAST_MS)) {
+            board_debug_rtt_write("BENCH END\n");
+            bench_trace = false;
+        } else { bench_log(now, false, (drive_terms_t){0}); }
+    }
+    if (bench_trace && bench_tuning == NULL) { return; }
     if (!power_board_battery_fresh(now)) { neutral_seen = false; return; }
     if (fault || any_stop_pending()) { return; }
     if (motion == MOTOR_DEBUG_OFF && (mode_active || selected <= 2U || selected == 8U)) {
@@ -570,7 +691,7 @@ void app_motor_debug_process(uint32_t now, uint8_t selected, user_switch_t key, 
     } else if (motion == MOTOR_DEBUG_STEER || motion == MOTOR_DEBUG_INIT) {
         sent = send_steering(now);
     }
-    if (!sent) { begin_stop(now); send_stops(now); }
+    if (!sent) { bench_stop_cause = "can-tx"; begin_stop(now); send_stops(now); }
 }
 
 motor_debug_state_t app_motor_debug_status(void)

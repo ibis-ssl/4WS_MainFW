@@ -16,6 +16,7 @@ GUI、個別診断、解析の実装を置く。FWのビルド・書き込み・
 | `uv run --extra can-capture debug-motor-rtt` | RTT、両CAN、ID 0の軸診断を同時に記録。`--steer-repo` にステアFWのローカルパスを指定する。[試験手順](../doc/atlas_bringup.md#rttスクリプト試験) |
 | `uv run analyze-atlas-can` | 保存済みのCANRush CSVを解析。引数はCSVのパスと、任意の `--output` |
 | `uv run estimate-atlas-can` | CAN帯域の試算。Mainの試験周期を使う場合は `--c610-command-hz 100` |
+| `uv run c610-bench --arm` | 車輪を浮かせたG0の正転300 rpmで制御項を比較し、Mainの周期計測値を記録する。[比較試験](../doc/atlas_bringup.md#c610のg0比較試験) |
 | `uv run read-monitor` | `app_monitor_status` のSWD読取り。`--serial` 必須、`--elf` で実機に書いたELFを指定 |
 | `uv run read-oled-timing` | OLED計測RAMのSWD読取り。`--serial` 必須、`--elf` と `--output` を指定可能 |
 

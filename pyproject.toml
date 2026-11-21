@@ -14,6 +14,7 @@ main-debug-rtt = "main_debug_rtt:main"
 debug-motor-rtt = "main_diagnostics.debug_motor_rtt:main"
 analyze-atlas-can = "main_diagnostics.analyze_atlas_can:main"
 estimate-atlas-can = "main_diagnostics.estimate_atlas_can:main"
+c610-bench = "main_diagnostics.c610_bench:main"
 read-monitor = "main_diagnostics.read_monitor:main"
 read-oled-timing = "main_diagnostics.read_oled_timing:main"
 

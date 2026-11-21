@@ -1075,6 +1075,19 @@ static void test_rtt_buttons(void)
     assert(app_motor_debug_status() == MOTOR_DEBUG_DRIVE);
     motor_ticks(30, 3500, true, 3);
     assert_stop(0); assert_stop(1);
+
+    motor_ticks(70, 4095, true, 3);
+    rtt_input = "bench 3\n";
+    motor_ticks(1, 4095, true, 3);
+    assert(strcmp(rtt_output, "OK bench\n") == 0);
+    motor_ticks(130, 4095, true, 3);
+    const board_can_frame_t *g0 = latest_tx(0, 0x200U);
+    const uint8_t zeros[8] = {0};
+    assert(g0 && memcmp(g0->data, zeros, 2) != 0 && memcmp(g0->data + 2, zeros, 6) == 0);
+    assert(memcmp(latest_tx(1, 0x200U)->data, zeros, 8) == 0);
+    assert(strncmp(rtt_output, "BENCH ", 6) == 0);
+    motor_ticks(260, 4095, true, 3);
+    assert_stop(0); assert_stop(1);
 }
 
 static uint32_t power_word(const uint8_t *data)

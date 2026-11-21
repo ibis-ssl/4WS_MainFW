@@ -159,7 +159,7 @@ static void dispatch(const char *line, uint32_t now, uint8_t mode, user_switch_t
         board_debug_rtt_write(text);
         return;
     }
-    if (strncmp(line, "fw_", 3) != 0) { app_motor_debug_rtt_command(line); return; }
+    if (strncmp(line, "fw_", 3) != 0) { app_motor_debug_rtt_command(line, now); return; }
     if (strcmp(line, "fw_status") == 0) { update_status(); return; }
     bool ok = false;
     if (strncmp(line, "fw_begin ", 9) == 0) {

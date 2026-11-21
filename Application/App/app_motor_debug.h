@@ -17,7 +17,7 @@ typedef struct {
     uint8_t seen_mask, valid_mask;
 } steer_temperature_t;
 steer_temperature_t app_motor_debug_temperature(uint32_t now);
-void app_motor_debug_rtt_command(const char *command);
+void app_motor_debug_rtt_command(const char *command, uint32_t now);
 bool app_motor_debug_idle(void);
 void app_motor_debug_latch_fault(void);
 void app_motor_debug_process(uint32_t now, uint8_t selected, user_switch_t key, bool remote_button);

@@ -105,6 +105,16 @@ uv run --extra can-capture debug-motor-rtt sequence `
 
 `sequence` は `init`、`drive+`、`drive-` の順に実行し、完了条件に達しない段階で停止する。段階を個別に実行する場合は、`sequence` を対象のコマンドへ置き換える。ログは既定で `build/hardware/motor-rtt-YYYYMMDD-HHMMSS/` へ保存する。CANフレーム、ID 0の保守CANによる軸読取り、RTT送受信、結果の要約を収録する。保守offsetの既定は16で、0の場合は `--id0-offset 0` を指定する。
 
+### C610のG0比較試験
+
+全車輪を浮かせてSW7を3にし、RTT GUIなどの他の送信元を切断して実行する。G0のC610だけを正転300ローターrpmへ指令し、2.2秒後に0 Aで惰行する。比較用の `bench 0` ～ `bench 7` は通常運転のゲインを変更しない。操舵出力は使用しないため、操舵の初期角を前提としない。基板の起動確認・ステアとC610の帰還、Fault、電源異常は通常どおり監視する。Mainは350 msのRTT更新途絶、物理ボタン操作、モード離脱で停止する。
+
+```powershell
+uv run c610-bench --arm --repeats 3 --output build/hardware/c610-bench
+```
+
+複数のST-Linkを接続している場合は `--serial` でMainを指定する。通常設定、Iなし、FFなし、Pのみ、PのみでKpを倍増、Pのみでランプを3倍、固定FFのみ除外、Pのみで電流上限0.25 Aの順に条件を比較する。偶数回は逆順。`--profiles p_only p_double` のように条件を指定できる。既存ログを保持するため、実行ごとに新しい出力先を指定する。CSVにはMainの時刻、速度の目標・帰還・フィルタ値、C610の電流帰還raw、P・I・FF・電流指令、G1～G3の帰還速度を保存し、`rtt.jsonl` に全送受信を保存する。保護停止した試行のCSVも保存し、以降の駆動は中止する。
+
 ### USB-CANと帯域試算
 
 - ステア個体やC610の切り分けにはステアリポジトリ側の既存GUIを使用する。Mainによる出力とPC代役による出力は切り替えて使う。両基板・USB-CANの識別、操舵、C610速度調整と停止手順は[ステア側のGUI・CLI手順](https://github.com/ibis-ssl/4WS_G474_Controller/blob/1100950374bee9db758e3361872e91e9140504e7/doc/guides/debug_gui_cli.md)を参照。
