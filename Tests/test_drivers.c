@@ -980,7 +980,9 @@ static void test_upper_oled(void)
     assert(app_init());
     motor_ticks(720, 4095, true, 3);
     assert(app_board_reset_status() == BOARD_RESET_READY);
-    assert_oled_row(0, "M0 UPPER NONE");
+    assert_oled_row(0, "01/18 UPPER");
+    motor_ticks(180, 4095, true, 3);
+    assert_oled_row(7, "");
     uint8_t data[UPPER_PACKET_SIZE] = {[0] = 0xFE, [10] = 20, [11] = 5, [20] = 0, [21] = 12,
                                       [22] = 1, [23] = 3, [24] = 0x80, [25] = 0};
     assert(app_upper_input_accept(UPPER_CM4, data, sizeof(data), mock_tick));
@@ -991,7 +993,7 @@ static void test_upper_oled(void)
     rtt_input = command;
     motor_ticks(200, 4095, true, 3);
     assert(strcmp(rtt_output, "OK cmd\n") == 0);
-    assert_oled_row(0, "M0 UPPER RTT");
+    assert_oled_row(1, "M0 RTT C1 R1 HZ");
     /* RTT保持中に着いたCM4指令は、RTT期限切れ後に流用しない。 */
     assert(app_upper_input_accept(UPPER_CM4, data, sizeof(data), mock_tick));
     motor_ticks(70, 4095, true, 3);
