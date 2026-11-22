@@ -516,6 +516,8 @@ static bool mock_power_silent;
 static bool mock_slow_steer_can2_silent, mock_steer_can2_invalid;
 static uint8_t mock_initial_angle;
 static uint8_t mock_g0_rpm;
+static uint16_t mock_all_rpm;
+static float mock_battery_voltage = 24.0f;
 static void motor_ticks(unsigned int ms, uint16_t key_adc, bool c610_can2, uint8_t calibration_state)
 {
     while (ms-- != 0U) {
@@ -542,15 +544,17 @@ static void motor_ticks(unsigned int ms, uint16_t key_adc, bool c610_can2, uint8
                 inject(bus, (uint16_t)(0x230U + first), bus == 1U && mock_steer_can2_invalid ? invalid : zeros);
                 bool has_reply = inject_startup_reply(bus) || inject_range_reply(bus);
                 if (bus == 0 || c610_can2) {
-                    uint8_t feedback[8] = {0};
-                    if (bus == 0) { feedback[3] = mock_g0_rpm; }
+                    uint8_t feedback[8] = {0, 0, (uint8_t)(mock_all_rpm >> 8U), (uint8_t)mock_all_rpm};
+                    if (bus == 0 && mock_all_rpm == 0U) { feedback[3] = mock_g0_rpm; }
                     inject(bus, (uint16_t)(0x201U + first), feedback);
-                    if (!has_reply) { inject(bus, (uint16_t)(0x202U + first), zeros); }
+                    feedback[3] = (uint8_t)mock_all_rpm;
+                    if (!has_reply) { inject(bus, (uint16_t)(0x202U + first), feedback); }
                 }
             }
         }
         if (!mock_power_silent && mock_tick % 20U == 0U) {
-            const uint8_t battery[8] = {0, 0, 0xc0, 0x41};
+            uint8_t battery[8] = {0};
+            memcpy(battery, &mock_battery_voltage, sizeof(mock_battery_voltage));
             inject(POWER_BOARD_CAN_BUS, 0x215U, battery);
         }
         if (mock_tick % 2U == 0U) { app_control_step(); }
@@ -1152,6 +1156,32 @@ static void test_rtt_manual(void)
     assert_stop(0); assert_stop(1);
 }
 
+static void test_rtt_manual_voltage(void)
+{
+    assert(app_init());
+    mock_gpio_low = 2;
+    motor_ticks(800, 4095, true, 3);
+    manual_limit_mm_s = 1000U;
+    rtt_manual_command(0, 0, 0, 0, true);
+    rtt_manual_command(1000, 0, 0, 0, false);
+
+    /* 16000 rpmでも24 Vでは5 m/s²に必要な後輪の約1.85 Aを供給できる。 */
+    mock_all_rpm = 16000U;
+    motor_ticks(24, 4095, true, 3);
+    assert(strcmp(app_motor_manual_status(), "ACTIVE") == 0);
+    motor_debug_status_t status = app_motor_debug_snapshot(mock_tick);
+    assert(status.axes[1].drive_rpm == 16000);
+    assert(abs(status.axes[1].drive_ff_ma - 1849) < 5);
+
+    /* 回転数が同じでも22.2 Vでは電圧余裕が約1.19 Aになり、参照加速度とFFが下がる。 */
+    mock_battery_voltage = 22.2f;
+    motor_ticks(24, 4095, true, 3);
+    assert(strcmp(app_motor_manual_status(), "ACTIVE") == 0);
+    status = app_motor_debug_snapshot(mock_tick);
+    assert(status.axes[1].drive_rpm == 16000);
+    assert(status.axes[1].drive_ff_ma >= 1180 && status.axes[1].drive_ff_ma <= 1190);
+}
+
 static void test_rtt_manual_slow_feedback(void)
 {
     assert(app_init());
@@ -1389,6 +1419,7 @@ int main(int argc, char **argv)
     if (argc>1 && strcmp(argv[1],"upper-oled")==0) { test_upper_oled(); puts("PASS: SW7, RTT priority, firmware IDs and OLED pages"); return 0; }
     if (argc>1 && strcmp(argv[1],"rtt-buttons")==0) { test_rtt_buttons(); puts("PASS: RTT button mode, release, lease and physical takeover"); return 0; }
     if (argc>1 && strcmp(argv[1],"rtt-manual")==0) { test_rtt_manual(); puts("PASS: RTT manual drive, steering, lease and mode interlocks"); return 0; }
+    if (argc>1 && strcmp(argv[1],"rtt-manual-voltage")==0) { test_rtt_manual_voltage(); puts("PASS: RTT manual motoring limit uses the battery voltage"); return 0; }
     if (argc>1 && strcmp(argv[1],"rtt-manual-slow")==0) { test_rtt_manual_slow_feedback(); puts("PASS: slow calibration telemetry and fast-angle disconnect"); return 0; }
     if (argc>1 && strcmp(argv[1],"rtt-upper-cal")==0) { test_rtt_upper_calibration(); puts("PASS: RTT calibration and keepalive in SW7 0-2"); return 0; }
     if (argc>1 && strcmp(argv[1],"power-fw")==0) { test_power_firmware(); puts("PASS: power firmware update, recovery after lost block ACK and boot verification"); return 0; }

@@ -549,6 +549,10 @@ static const float manual_y[WHEEL_COUNT] = {-0.052f, -0.044f, 0.044f, 0.052f};
 static const float rpm_per_mps = 60.0f * 3.3f / (6.283185307f * 0.009f);
 static const float manual_yaw_accel = 50.26548f;
 static const float manual_force_per_amp = 0.005f * 3.3f / 0.009f;
+/* DJIのP36出力軸の速度定数と、C610使用時の24 V無負荷点を同じ電圧定義で使う。 */
+static const float manual_rotor_rpm_per_volt = 32.96f * 36.0f;
+static const float manual_c610_voltage_ratio = 500.0f / (32.96f * 24.0f);
+static const float manual_winding_resistance = 0.461f;
 
 typedef struct { float x, y; } manual_vec_t;
 
@@ -605,7 +609,7 @@ static bool manual_loads(float ax, float ay, float normal[WHEEL_COUNT])
 }
 
 static bool manual_forces(float ax, float ay, float alpha, const manual_vec_t directions[WHEEL_COUNT],
-                          manual_vec_t force[WHEEL_COUNT])
+                          const float motoring_current[WHEEL_COUNT], manual_vec_t force[WHEEL_COUNT])
 {
     float load[WHEEL_COUNT];
     if (!manual_loads(ax, ay, load)) { return false; }
@@ -629,23 +633,29 @@ static bool manual_forces(float ax, float ay, float alpha, const manual_vec_t di
         float friction = 0.8f * load[i];
         if (force[i].x * force[i].x + force[i].y * force[i].y > friction * friction + 1e-6f) { return false; }
         float longitudinal = force[i].x * directions[i].x + force[i].y * directions[i].y;
-        float rpm = wheels[i].feedback.rpm;
-        float capacity = manual_current_limit * manual_force_per_amp;
-        if (rpm * longitudinal > 0.0f) { capacity *= fmaxf(0.0f, 1.0f - fabsf(rpm) / 16650.0f); }
+        /* 回転と逆向きの力は制動。電圧モデルは駆動側の定常電流に適用する。 */
+        float current = wheels[i].feedback.rpm * longitudinal < 0.0f ? manual_current_limit : motoring_current[i];
+        float capacity = current * manual_force_per_amp;
         if (fabsf(longitudinal) > capacity + 1e-5f) { return false; }
     }
     return true;
 }
 
-static bool manual_targets(const upper_input_t *input, float dt)
+static bool manual_targets(const upper_input_t *input, float dt, float battery_voltage)
 {
     float angles[WHEEL_COUNT];
     manual_vec_t headings[WHEEL_COUNT], directions[WHEEL_COUNT], force[WHEEL_COUNT];
+    float motoring_current[WHEEL_COUNT];
+    float effective_voltage = battery_voltage * manual_c610_voltage_ratio;
     float yaw_numerator = 0.0f, yaw_denominator = 0.0f;
     for (unsigned int i = 0; i < WHEEL_COUNT; ++i) {
         angles[i] = steering[i / 2U].axes[i % 2U].angle_mrad * 0.001f;
         headings[i] = (manual_vec_t){cosf(angles[i]), -sinf(angles[i])};
-        float speed = wheels[i].feedback.rpm / rpm_per_mps;
+        float rpm = wheels[i].feedback.rpm;
+        float back_emf = fabsf(rpm) / manual_rotor_rpm_per_volt;
+        float voltage_limited_current = (effective_voltage - back_emf) / manual_winding_resistance;
+        motoring_current[i] = fminf(manual_current_limit, fmaxf(0.0f, voltage_limited_current));
+        float speed = rpm / rpm_per_mps;
         /* 接地点の平均xは−4 mm。中心化して並進の寄与を相殺する。 */
         float x = manual_x[i] + 0.004f, y = manual_y[i];
         yaw_numerator += speed * (-y * headings[i].x + x * headings[i].y);
@@ -695,15 +705,15 @@ static bool manual_targets(const upper_input_t *input, float dt)
         }
     }
     float acceleration_scale = 1.0f;
-    if (!manual_forces(ax, ay, alpha, directions, force)) {
+    if (!manual_forces(ax, ay, alpha, directions, motoring_current, force)) {
         float lo = 0.0f, hi = 1.0f;
         for (unsigned int i = 0; i < 12U; ++i) {
             float middle = (lo + hi) * 0.5f;
-            if (manual_forces(ax * middle, ay * middle, alpha * middle, directions, force)) { lo = middle; }
+            if (manual_forces(ax * middle, ay * middle, alpha * middle, directions, motoring_current, force)) { lo = middle; }
             else { hi = middle; }
         }
         acceleration_scale = lo;
-        if (!manual_forces(ax * lo, ay * lo, alpha * lo, directions, force)) { return false; }
+        if (!manual_forces(ax * lo, ay * lo, alpha * lo, directions, motoring_current, force)) { return false; }
     }
     manual_vx += (ax * acceleration_scale - rotation_x) * dt;
     manual_vy += (ay * acceleration_scale - rotation_y) * dt;
@@ -964,7 +974,9 @@ static void process_manual(uint32_t now, const upper_input_t *input)
     last_drive_cycle = cycle;
     float dt = (float)elapsed / (float)APP_CONTROL_FREQUENCY_HZ;
     const char *reason = NULL;
-    if (!manual_targets(input, dt)) { reason = "ANGLE"; }
+    power_board_status_t power;
+    if (!power_board_get_status(POWER_BOARD_CAN_BUS, &power) || power.battery_voltage <= 0.0f) { reason = "POWER"; }
+    else if (!manual_targets(input, dt, power.battery_voltage)) { reason = "ANGLE"; }
     else if (!send_steering(now) || !send_drive(now, elapsed)) { reason = "CAN_TX"; }
     if (reason != NULL) {
         manual_reason = reason;
