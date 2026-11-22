@@ -23,9 +23,17 @@ JSONの型と既定値の正本は [Config](../../Tool/simulation/chassis_sim/co
 
 C610の帰還速度はローターrpm。本機の3.3:1・半径9 mmでは、車輪周速度 `v = 2πr × rotor_rpm / (60 × 3.3)`。1 m/sあたり約3,501ローターrpm。M2006の純正P36付き製品の公開値は24 Vで無負荷500 rpm、1 N·m時416 rpmであり、いずれも純正出力軸の値。18,000ローターrpmは前者を純正比36で換算したモデル用目安で、ギアヘッド取り外し後の測定値ではない。[DJI M2006製品仕様](https://www.robomaster.com/en-US/products/components/detail/1277)
 
-車輪トルクは `T_wheel = I × motor_kt × drive_ratio × drive_efficiency`。旧モデルは公開トルク定数0.18 N·m/Aを純正出力軸基準と解釈し、36で割って0.005 N·m/Aを置いた。公式性能表の入力電流はESC入力端で測った値なので、表のトルク÷入力電流をCAN指令からの換算には使わない。C610指令は1 countあたり1 mA相当。帰還の実電流rawは換算係数の独立測定が必要。速度モデルの無負荷上限は電圧比例で、同じ向きに加速する電流の上限を回転数に応じて線形に絞る。22.2 Vや連続運転時の熱特性は実機側で別に確認する。[M2006取扱説明書](https://cdn-hz.robomaster.com/tem/RM%20M2006%20P36%E7%9B%B4%E6%B5%81%E6%97%A0%E5%88%B7%E5%87%8F%E9%80%9F%E7%94%B5%E6%9C%BA%E4%BD%BF%E7%94%A8%E8%AF%B4%E6%98%8E%20%E5%8F%91%E5%B8%83%E7%89%88.pdf) · [C610取扱説明書](https://rm-static.djicdn.com/tem/17348/RoboMaster%20C610%20Brushless%20DC%20Motor%20Speed%20Controller%20User%20Guide.pdf)
+車輪トルクは `T_wheel = I × motor_kt × drive_ratio × drive_efficiency`。旧モデルは公開トルク定数0.18 N·m/Aを純正出力軸基準と解釈し、36で割って0.005 N·m/Aを置いた。公式性能表の入力電流はESC入力端で測った値なので、表のトルク÷入力電流をCAN指令からの換算には使わない。C610指令は1 countあたり1 mA相当。帰還の実電流rawは換算係数の独立測定が必要。速度モデルの無負荷上限は電圧比例で、同じ向きに加速する電流の上限を回転数に応じて線形に絞る。22.2 Vや連続運転時の熱特性は実機側で別に確認する。[M2006取扱説明書](https://rm-static.djicdn.com/tem/17348/RM%20M2006%20P36%E7%9B%B4%E6%B5%81%E6%97%A0%E5%88%B7%E5%87%8F%E9%80%9F%E7%94%B5%E6%9C%BA%E4%BD%BF%E7%94%A8%E8%AF%B4%E6%98%8E.pdf) · [C610取扱説明書](https://rm-static.djicdn.com/tem/17348/RoboMaster%20C610%20Brushless%20DC%20Motor%20Speed%20Controller%20User%20Guide.pdf)
 
 操舵軸上限は `(steering_motor_rpm / 60) × 2π × 4096 / steering_counts_per_turn`。既定では約33.2 rad/s。これはモーター軸の上限からの換算。実舵角の応答には別に一次遅れと機械端の制約を掛ける。
+
+### M2006の巻線と電流上限
+
+DJIのM2006 P36取扱説明書の電気特性表に、相抵抗461 mΩ、相インダクタンス64.22 µH、極対数7、定格電圧24 V、速度定数32.96 rpm/Vがある。速度定数を純正36:1の出力軸値として換算すると、ローター基準で約1,187 rpm/V。同じ電圧の定義で逆数をSI単位に換算すると約0.00805 V·s/rad。表から巻線結線、線間測定値への換算、逆起電力の相／線間や実効値／ピークの定義は確定できない。[M2006取扱説明書 p.9](https://rm-static.djicdn.com/tem/17348/RM%20M2006%20P36%E7%9B%B4%E6%B5%81%E6%97%A0%E5%88%B7%E5%87%8F%E9%80%9F%E7%94%B5%E6%9C%BA%E4%BD%BF%E7%94%A8%E8%AF%B4%E6%98%8E.pdf#page=9)
+
+C610の±10 AはCANのトルク電流指令範囲で、Mainの7.5 Aはその範囲内で設定した上限。DJIのM2006性能表にある3 AはC610使用時の定格点のESC入力電流、27.3 AはZ650使用時の拘束試験のESC入力電流。巻線やC610のトルク電流と比べる際は電流の定義をそろえる。[M2006取扱説明書 p.8](https://rm-static.djicdn.com/tem/17348/RM%20M2006%20P36%E7%9B%B4%E6%B5%81%E6%97%A0%E5%88%B7%E5%87%8F%E9%80%9F%E7%94%B5%E6%9C%BA%E4%BD%BF%E7%94%A8%E8%AF%B4%E6%98%8E.pdf#page=8) · [C610取扱説明書](https://rm-static.djicdn.com/tem/17348/RoboMaster%20C610%20Brushless%20DC%20Motor%20Speed%20Controller%20User%20Guide.pdf)
+
+電圧制約を取り込む場合は、電流・電圧の定義をそろえたうえで、準定常の一次近似 `I_available = min(I_limit, max(0, (V_eff − K_e |ω|) / R_eff))` を使える。低速では設定上限まで使え、逆起電力が増えて電圧余裕が尽きる回転数から電流が下がる。現行の線形近似は回転開始から電流上限を下げるため、以前の加速度の律速点はその仮定に依存する。三相端子間の抵抗、逆起電力と回転数、C610の有効出力電圧を同じ電気量の定義で照合するまで、移行に使う定数は未同定。[三相モーター定数の計測方法](https://www.infineon.cn/assets/row/public/documents/24/42/infineon-an-2023-10-zh-basic-motor-parameters-and-the-configuration-applicationnotes-cn.pdf)
 
 ## シミュレーションの計算順
 
