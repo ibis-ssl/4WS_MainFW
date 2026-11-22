@@ -17,11 +17,50 @@ from unittest.mock import MagicMock, Mock, patch
 sys.path.insert(0, str(Path(__file__).resolve().parents[1] / "Tool"))
 from main_rtt.main_rtt_gui_transport import Command, RttClient, Transmission, limit_translation
 from main_rtt.main_rtt_gui import Console
+from main_rtt.dualsense import PadControl, Sample
 from main_rtt.stlink import Probe, parse_probes
 
 
 def word(packet, at):
     return struct.unpack_from(">H", packet, at)[0] - 32767
+
+
+class DualSenseTests(unittest.TestCase):
+    def test_signs_precision_and_required_neutral_rearm(self):
+        pad = PadControl()
+
+        def sample(value):
+            return pad.update(value, can_drive=True, can_calibrate=False, now=0)
+
+        self.assertFalse(sample(Sample(r1=True)).enabled)
+        sample(Sample(left_x=1200))
+        self.assertTrue(sample(Sample(r1=True)).enabled)
+        result = sample(Sample(left_x=-32768, left_y=-32768, right_x=-32768, r1=True, l1=True))
+        self.assertGreater(result.vx, 0)
+        self.assertGreater(result.vy, 0)
+        self.assertAlmostEqual(math.hypot(result.vx, result.vy), .25)
+        self.assertEqual(result.yaw, .25)
+        self.assertFalse(sample(Sample(cross=True, r1=True)).enabled)
+        self.assertFalse(sample(Sample(r1=True)).enabled)
+        sample(Sample())
+        self.assertFalse(sample(Sample(right_y=32767, r1=True)).enabled)
+        self.assertFalse(sample(Sample(r1=True)).enabled)
+        sample(None)
+        self.assertFalse(sample(Sample(r1=True)).enabled)
+
+    def test_options_hold_and_triangle_only_at_neutral(self):
+        pad = PadControl()
+
+        def sample(value, now):
+            return pad.update(value, can_drive=False, can_calibrate=True, now=now)
+
+        sample(Sample(), 0)
+        self.assertFalse(sample(Sample(triangle=True, left_x=32767), .1).toggle_frame)
+        sample(Sample(), .2)
+        self.assertTrue(sample(Sample(triangle=True), .3).toggle_frame)
+        self.assertFalse(sample(Sample(options=True), 1).calibrate)
+        self.assertTrue(sample(Sample(options=True), 2.02).calibrate)
+        self.assertFalse(sample(Sample(options=True), 3.1).calibrate)
 
 
 class PacketTests(unittest.TestCase):

@@ -14,6 +14,7 @@ from tkinter import ttk
 
 from ui_shared.velocity_pad import VelocityPad
 
+from .dualsense import DualSense, Intent, PadControl
 from .main_rtt_gui_transport import (
     Command, DEFAULT_MANUAL_ACCEL, DEFAULT_MANUAL_LIMIT, MANUAL_MODE, MAX_MANUAL_ACCEL,
     MAX_OMEGA, MAX_TRANSLATION, MIN_MANUAL_ACCEL, MIN_MANUAL_LIMIT,
@@ -85,6 +86,12 @@ class Console:
         self.manual_frame = tk.StringVar(value="body")
         self.manual_yaw_mode = tk.StringVar(value="角速度")
         self.manual_input = tk.StringVar(value="成分 (vx, vy)")
+        self.manual_source = tk.StringVar(value="GUI")
+        self.gamepad_status = tk.StringVar()
+        self.gamepad_device = None
+        self.gamepad_control = PadControl()
+        self.gamepad_intent = Intent()
+        self.gamepad_last_poll = None
         self.log_path = None
         try:
             directory = ROOT / "build/hardware"
@@ -258,6 +265,11 @@ class Console:
                     DEFAULT_MANUAL_ACCEL, "m/s²", 0, 1)
         ttk.Checkbutton(cap, text="荷重移動FF", variable=self.manual_ff, command=self.refresh).grid(
             row=1, column=0, sticky="w", padx=4)
+        self.source_select = ttk.Combobox(cap, values=("GUI", "DualSense"), textvariable=self.manual_source,
+                                          state="readonly", width=12)
+        self.source_select.grid(row=1, column=1, sticky="ew", padx=4)
+        self.source_select.bind("<<ComboboxSelected>>", self.change_manual_source)
+        ttk.Label(cap, textvariable=self.gamepad_status).grid(row=2, column=0, columnspan=2, sticky="w", padx=4)
 
     def slider(self, parent, key, title, low, high, step, default, unit, row, col):
         frame = ttk.Frame(parent, padding=(4, 4))
@@ -305,6 +317,56 @@ class Console:
         if not self.updating:
             self.refresh()
             self.controls()
+
+    def change_manual_source(self, _=None):
+        self.set_stream(False, "操作入力の切替")
+        self.gamepad_control.reset()
+        self.gamepad_intent = Intent()
+        self.gamepad_last_poll = None
+        if self.manual_source.get() == "DualSense" and self.gamepad_device is None:
+            try:
+                self.gamepad_device = DualSense()
+            except ImportError:
+                self.gamepad_status.set("DualSenseは --extra dualsense で利用できます")
+            except RuntimeError as error:
+                self.gamepad_status.set(f"DualSenseの初期化失敗 · {error}")
+        elif self.manual_source.get() == "GUI":
+            self.gamepad_status.set("")
+        self.refresh()
+        self.controls()
+
+    def poll_gamepad(self):
+        if self.previous_command_mode != MANUAL_MODE or self.manual_source.get() != "DualSense" or not self.gamepad_device:
+            return
+        now = time.monotonic()
+        sample = self.gamepad_device.poll()
+        if self.gamepad_last_poll is not None and now - self.gamepad_last_poll >= .15:
+            self.clear_manual_permission("DualSense入力更新の途絶")
+        self.gamepad_last_poll = now
+        if sample is None:
+            if self.streaming:
+                self.set_stream(False, "DualSense未接続")
+            self.gamepad_status.set("DualSense未接続 · 1台をUSBで接続")
+        if self.calibrating and (sample is None or sample.cross):
+            self.toggle_calibration()
+        focused = self.root.focus_get() is not None
+        intent = self.gamepad_control.update(sample, now=now, can_drive=self.can_arm() and focused,
+                                             can_calibrate=self.can_calibrate() and focused and not self.calibrating)
+        if self.manual_enable.get() and not intent.enabled:
+            self.manual_enable.set(False)
+            self.write_log("駆動許可を解除 · DualSenseのR1解放または停止")
+        elif not self.manual_enable.get() and intent.enabled:
+            self.manual_enable.set(True)
+        if sample is not None:
+            self.gamepad_status.set("DualSense接続 · R1駆動中" if intent.enabled else "DualSense接続 · R1待ち")
+        if intent.toggle_frame and focused and not self.calibrating:
+            self.manual_frame.set("world" if self.manual_frame.get() == "body" else "body")
+        if intent.calibrate:
+            self.toggle_calibration()
+        if intent != self.gamepad_intent or intent.toggle_frame:
+            self.gamepad_intent = intent
+            self.refresh()
+        self.controls()
 
     def manual_input_changed(self):
         polar = self.manual_input.get() == "速さ・方向"
@@ -354,16 +416,19 @@ class Console:
     def refresh(self):
         mode = int(self.command_mode.get()[0])
         if mode == MANUAL_MODE:
-            vx, vy = self.manual_velocity()
+            gamepad = self.manual_source.get() == "DualSense"
             limit = self.read("manual_limit")
+            vx, vy = ((self.gamepad_intent.vx * limit, self.gamepad_intent.vy * limit)
+                      if gamepad else self.manual_velocity())
             vx, vy = limit_translation(vx, vy, limit)
             pad_speed = min(self.read("pad_max"), limit)
             if self.velocity_pad.max_speed != pad_speed:
                 self.velocity_pad.set_max_speed(pad_speed)
             self.velocity_pad.set_velocity(vx, vy)
-            heading = self.manual_yaw_mode.get() == "姿勢角"
+            heading = not gamepad and self.manual_yaw_mode.get() == "姿勢角"
+            omega = self.gamepad_intent.yaw * MAX_OMEGA if gamepad else self.read("omega")
             command = Command(mode=mode, vx=vx, vy=vy, heading=self.read("manual_heading"),
-                              omega=0 if heading else self.read("omega"), world=self.manual_frame.get() == "world",
+                              omega=0 if heading else omega, world=self.manual_frame.get() == "world",
                               use_heading=heading, vision=False, stop=not self.manual_enable.get(), manual_limit=limit,
                               manual_accel=self.read("manual_accel"), manual_ff=self.manual_ff.get())
             yaw = f"HEAD {command.heading:+.1f}°" if heading else f"ω {command.omega:+.3f} rad/s"
@@ -446,6 +511,8 @@ class Console:
                 self.set_stream(False, "ウィンドウからフォーカスが外れた")
 
     def clear_manual_permission(self, reason):
+        self.gamepad_control.reset()
+        self.gamepad_intent = Intent()
         if self.manual_enable.get():
             self.manual_enable.set(False)
             self.write_log(f"駆動許可を解除 · {reason}")
@@ -468,14 +535,16 @@ class Console:
 
     def controls(self):
         manual = self.previous_command_mode == MANUAL_MODE
-        manual_available = self.mode == 2 and self.manual_limit_supported
+        gamepad = self.manual_source.get() == "DualSense"
+        manual_available = self.mode == 2 and self.manual_limit_supported and (
+            not gamepad or bool(self.gamepad_device and self.gamepad_device.name))
         can_send = self.online and not self.streaming and not self.calibrating
         self.send_button.configure(state="normal" if can_send and not manual else "disabled")
         self.stream_button.configure(state="normal" if can_send and (not manual or manual_available) else "disabled")
         self.stop_button.configure(state="normal" if self.streaming else "disabled")
-        can_arm = (manual and self.online and self.streaming and manual_available
-                   and self.manual_status in ("READY", "ACTIVE"))
-        self.arm.configure(state="normal" if can_arm else "disabled")
+        self.arm.configure(state="normal" if not gamepad and self.can_arm() else "disabled")
+        if self.velocity_pad.enabled == gamepad:
+            self.velocity_pad.set_enabled(not gamepad)
         self.calibration_button.configure(text="操舵校正を中止" if self.calibrating else "操舵初期校正",
                                           state="normal" if self.calibrating or self.can_calibrate() else "disabled")
         available = not (self.searching or self.retiring or self.client or self.retry_due is not None)
@@ -488,6 +557,10 @@ class Console:
         operations = OPERATIONS.get(0 if self.mode in (0, 1, 2) else 5 if self.mode == 6 else self.mode, {})
         for bit, (widget, arrow) in self.pad_buttons.items():
             widget.configure(text=f"{arrow}\n{operations.get(bit, '—')}", state="normal" if allowed else "disabled")
+
+    def can_arm(self):
+        return (self.previous_command_mode == MANUAL_MODE and self.online and self.streaming and self.mode == 2
+                and self.manual_limit_supported and self.manual_status in ("READY", "ACTIVE"))
 
     def discover(self):
         if self.searching or self.client or self.retiring or self.retry_due is not None:
@@ -666,12 +739,15 @@ class Console:
             elif event in ("error", "closed"):
                 self.write_log(data or "RTTを切断")
                 self.disconnect(error=True)
+        self.poll_gamepad()
         if self.client:
             self.client.gui_keepalive()
         self.root.after(30, self.poll)
 
     def close(self):
         self.disconnect()
+        if self.gamepad_device:
+            self.gamepad_device.close()
         if self.retiring:
             self.retiring.thread.join(timeout=.15)
         self.root.destroy()

@@ -7,6 +7,7 @@ dependencies = []
 
 [project.optional-dependencies]
 can-capture = ["python-can==4.6.1", "pyserial==3.5"]
+dualsense = ["pygame-ce>=2.5.6,<3"]
 simulation = ["numpy>=2,<3", "matplotlib>=3.9,<4"]
 rosbag-profile = ["mcap>=1.3,<2", "mcap-ros2-support>=0.5,<1", "PyYAML>=6,<7", "zstandard>=0.23,<1"]
 

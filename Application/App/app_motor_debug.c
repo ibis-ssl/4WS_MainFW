@@ -543,7 +543,7 @@ static bool send_steering(uint32_t now)
     return true;
 }
 
-/* G0～G3の接地点、前を+x、左を+y。CANの中立角を0、左旋回を正とする。 */
+/* G0～G3の接地点、前を+x、左を+y。機体の反時計回りとステアCANの時計回りを変換する。 */
 static const float manual_x[WHEEL_COUNT] = {0.042f, -0.050f, -0.050f, 0.042f};
 static const float manual_y[WHEEL_COUNT] = {-0.052f, -0.044f, 0.044f, 0.052f};
 static const float rpm_per_mps = 60.0f * 3.3f / (6.283185307f * 0.009f);
@@ -644,7 +644,7 @@ static bool manual_targets(const upper_input_t *input, float dt)
     float yaw_numerator = 0.0f, yaw_denominator = 0.0f;
     for (unsigned int i = 0; i < WHEEL_COUNT; ++i) {
         angles[i] = steering[i / 2U].axes[i % 2U].angle_mrad * 0.001f;
-        headings[i] = (manual_vec_t){cosf(angles[i]), sinf(angles[i])};
+        headings[i] = (manual_vec_t){cosf(angles[i]), -sinf(angles[i])};
         float speed = wheels[i].feedback.rpm / rpm_per_mps;
         /* 接地点の平均xは−4 mm。中心化して並進の寄与を相殺する。 */
         float x = manual_x[i] + 0.004f, y = manual_y[i];
@@ -718,7 +718,8 @@ static bool manual_targets(const upper_input_t *input, float dt)
         wheels[i].manual_rpm = 0.0f;
         wheels[i].manual_ff = 0.0f;
         if (speed < 0.001f) { continue; }
-        float angle = 1000.0f * atan2f(y, x);
+        /* 候補選択と範囲検査は、ステア基板から取得したCAN角度系で行う。 */
+        float angle = -1000.0f * atan2f(y, x);
         float best = INFINITY, selected = range->target_mrad;
         float sign = 1.0f;
         /* 180度刻みの候補を実舵角と比較する。奇数回の反転では駆動も反転する。 */

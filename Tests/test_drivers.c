@@ -1106,10 +1106,13 @@ static void test_rtt_manual(void)
     assert(angle_mrad(0, 0) == 0 && angle_mrad(1, 1) == 0);
     rtt_manual_command(300, 0, 500, 0, false);
     motor_ticks(60, 4095, true, 3);
-    assert(angle_mrad(0, 0) == 165 && angle_mrad(0, 1) == -202);
+    assert(angle_mrad(0, 0) == -165 && angle_mrad(0, 1) == 202);
     rtt_manual_command(300, 30, 0, 3, false);
     upper_input_t upper = app_upper_input_read(mock_tick);
     assert(upper.manual_world && upper.manual_heading && upper.manual_vy_mm_s == 30);
+    motor_ticks(50, 4095, true, 3);
+    assert(angle_mrad(0, 0) == -100 && angle_mrad(1, 1) == -100);
+    rtt_manual_command(300, -30, 0, 0, false);
     motor_ticks(50, 4095, true, 3);
     assert(angle_mrad(0, 0) == 100 && angle_mrad(1, 1) == 100);
     assert(app_motor_debug_snapshot(mock_tick).axes[0].drive_target_rpm > 35);
