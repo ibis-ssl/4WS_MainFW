@@ -150,6 +150,7 @@ class ReconnectTests(unittest.TestCase):
         probe = Probe("1234ABCD")
         with (tempfile.TemporaryDirectory() as directory,
               patch("main_rtt.main_rtt_gui.ROOT", Path(directory)),
+              patch("main_rtt.main_rtt_gui.DualSense", return_value=Mock(poll=Mock(return_value=None))),
               patch("main_rtt.main_rtt_gui.RttClient", side_effect=(original, reconnect))):
             gui = Console(root)
             gui.probes = {probe.label: probe}
@@ -169,6 +170,60 @@ class ReconnectTests(unittest.TestCase):
             self.assertFalse(state.streaming or state.buttons or state.once)
             self.assertEqual(state.packet[22] & 8, 8)
             self.assertFalse(gui.manual_enable.get())
+
+    def test_dualsense_hotplug_stops_and_does_not_restore_gui_targets(self):
+        try:
+            root = tk.Tk()
+        except tk.TclError as error:
+            self.skipTest(str(error))
+        root.withdraw()
+        self.addCleanup(root.destroy)
+        device = Mock(poll=Mock(return_value=None))
+        with (tempfile.TemporaryDirectory() as directory,
+              patch("main_rtt.main_rtt_gui.ROOT", Path(directory)),
+              patch("main_rtt.main_rtt_gui.DualSense", return_value=device),
+              patch.object(root, "focus_get", return_value=root)):
+            gui = Console(root)
+            client = gui.client = Mock()
+            gui.online = gui.manual_limit_supported = True
+            gui.mode = 2
+            gui.manual_status = "READY"
+            gui.streaming = True
+            gui.manual_enable.set(True)
+            gui.mouse_velocity(.08, .06)
+            self.assertEqual(word(client.update.call_args.args[0].packet, 24), 80)
+
+            def poll(value):
+                device.poll.return_value = value
+                gui.poll_gamepad()
+                return client.update.call_args.args[0]
+
+            stopped = poll(Sample(r1=True))
+            self.assertTrue(gui.gamepad_active)
+            self.assertFalse(stopped.streaming or gui.manual_enable.get())
+            self.assertEqual((stopped.once, stopped.packet[22] & 8), (1, 8))
+            gui.set_stream(True)
+            poll(Sample(r1=True))
+            self.assertFalse(gui.manual_enable.get())
+            poll(Sample())
+            poll(Sample(r1=True))
+            running = poll(Sample(left_x=-32768, r1=True))
+            self.assertTrue(gui.manual_enable.get())
+            self.assertEqual(word(running.packet, 26), 100)
+
+            stopped = poll(None)
+            self.assertFalse(gui.gamepad_active or stopped.streaming or gui.manual_enable.get())
+            self.assertEqual((stopped.once, stopped.packet[22] & 8), (2, 8))
+            self.assertEqual((word(stopped.packet, 24), word(stopped.packet, 26)), (0, 0))
+            poll(Sample())
+            gui.set_stream(True)
+            poll(Sample())
+            poll(Sample(r1=True))
+            gui.gamepad_last_poll = time.monotonic() - .2
+            stopped = poll(Sample(r1=True))
+            self.assertTrue(gui.gamepad_active)
+            self.assertFalse(stopped.streaming or gui.manual_enable.get())
+            self.assertEqual((stopped.once, stopped.packet[22] & 8), (3, 8))
 
 
 class FakeMain(socketserver.StreamRequestHandler):

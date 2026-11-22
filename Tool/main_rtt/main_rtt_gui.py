@@ -42,6 +42,7 @@ MANUAL_REASONS = {
 }
 RETRY_DELAYS = (.5, 1.0, 2.0)
 RETRY_SWD_KHZ = (1000, 1000, 400, 400)
+MANUAL_LABEL = "6 · 機体の手動操作"
 
 
 class Console:
@@ -58,7 +59,7 @@ class Console:
         self.online_since = None
         self.online = False
         self.mode = None
-        self.previous_command_mode = 3
+        self.previous_command_mode = MANUAL_MODE
         self.manual_status = None
         self.calibration_state = None
         self.calibrating = False
@@ -77,7 +78,7 @@ class Console:
         self.mode_text = tk.StringVar(value="SW7 —")
         self.key_text = tk.StringVar(value="BTN 0x00 · 解放")
         self.probe_text = tk.StringVar()
-        self.command_mode = tk.StringVar(value="3 · 極座標速度")
+        self.command_mode = tk.StringVar(value=MANUAL_LABEL)
         self.vision = tk.BooleanVar(value=True)
         self.stop_bit = tk.BooleanVar(value=True)
         self.details = tk.BooleanVar(value=False)
@@ -86,12 +87,16 @@ class Console:
         self.manual_frame = tk.StringVar(value="body")
         self.manual_yaw_mode = tk.StringVar(value="角速度")
         self.manual_input = tk.StringVar(value="成分 (vx, vy)")
-        self.manual_source = tk.StringVar(value="GUI")
-        self.gamepad_status = tk.StringVar()
-        self.gamepad_device = None
+        self.gamepad_status = tk.StringVar(value="操作入力 GUI · DualSense待ち")
+        self.gamepad_active = False
         self.gamepad_control = PadControl()
         self.gamepad_intent = Intent()
         self.gamepad_last_poll = None
+        self.gamepad_device = None
+        try:
+            self.gamepad_device = DualSense()
+        except (ImportError, RuntimeError) as error:
+            self.gamepad_status.set(f"操作入力 GUI · DualSense初期化失敗 {error}")
         self.log_path = None
         try:
             directory = ROOT / "build/hardware"
@@ -110,6 +115,7 @@ class Console:
         self.updating = False
         self.refresh()
         self.controls()
+        self.poll_gamepad()
         self.write_log(f"GUIログ {self.log_path}" if self.log_path else "GUIログファイルを作成できませんでした")
         root.protocol("WM_DELETE_WINDOW", self.close)
         root.bind("<FocusOut>", self.focus_out, add="+")
@@ -161,7 +167,7 @@ class Console:
         header.pack(fill="x")
         header.columnconfigure(0, weight=1)
         header.columnconfigure(1, weight=1)
-        mode = ttk.Combobox(header, values=("3 · 極座標速度", "5 · 4輪速度・操舵角", "6 · 機体の手動操作"),
+        mode = ttk.Combobox(header, values=("3 · 極座標速度", "5 · 4輪速度・操舵角", MANUAL_LABEL),
                             textvariable=self.command_mode, state="readonly", width=19)
         mode.grid(row=0, column=0, sticky="ew", padx=(4, 10))
         mode.bind("<<ComboboxSelected>>", self.change_mode)
@@ -265,10 +271,6 @@ class Console:
                     DEFAULT_MANUAL_ACCEL, "m/s²", 0, 1)
         ttk.Checkbutton(cap, text="荷重移動FF", variable=self.manual_ff, command=self.refresh).grid(
             row=1, column=0, sticky="w", padx=4)
-        self.source_select = ttk.Combobox(cap, values=("GUI", "DualSense"), textvariable=self.manual_source,
-                                          state="readonly", width=12)
-        self.source_select.grid(row=1, column=1, sticky="ew", padx=4)
-        self.source_select.bind("<<ComboboxSelected>>", self.change_manual_source)
         ttk.Label(cap, textvariable=self.gamepad_status).grid(row=2, column=0, columnspan=2, sticky="w", padx=4)
 
     def slider(self, parent, key, title, low, high, step, default, unit, row, col):
@@ -318,38 +320,42 @@ class Console:
             self.refresh()
             self.controls()
 
-    def change_manual_source(self, _=None):
-        self.set_stream(False, "操作入力の切替")
-        self.gamepad_control.reset()
-        self.gamepad_intent = Intent()
-        self.gamepad_last_poll = None
-        if self.manual_source.get() == "DualSense" and self.gamepad_device is None:
-            try:
-                self.gamepad_device = DualSense()
-            except ImportError:
-                self.gamepad_status.set("DualSenseは --extra dualsense で利用できます")
-            except RuntimeError as error:
-                self.gamepad_status.set(f"DualSenseの初期化失敗 · {error}")
-        elif self.manual_source.get() == "GUI":
-            self.gamepad_status.set("")
-        self.refresh()
+    def switch_gamepad(self, connected):
+        self.gamepad_active = connected
+        reason = "DualSense接続 · 操作入力の切替" if connected else "DualSense切断 · 操作入力の切替"
+        if self.previous_command_mode == MANUAL_MODE:
+            if self.calibrating:
+                self.toggle_calibration()
+            if self.streaming:
+                self.set_stream(False, reason)
+            else:
+                self.clear_manual_permission(reason)
+            self.manual_zero()
+        self.write_log(reason)
         self.controls()
 
     def poll_gamepad(self):
-        if self.previous_command_mode != MANUAL_MODE or self.manual_source.get() != "DualSense" or not self.gamepad_device:
+        if not self.gamepad_device:
             return
-        now = time.monotonic()
         sample = self.gamepad_device.poll()
-        if self.gamepad_last_poll is not None and now - self.gamepad_last_poll >= .15:
-            self.clear_manual_permission("DualSense入力更新の途絶")
+        now = time.monotonic()
+        connected = sample is not None
+        if self.gamepad_active != connected:
+            self.switch_gamepad(connected)
+        if (connected and self.gamepad_last_poll is not None and now - self.gamepad_last_poll >= .15
+                and self.previous_command_mode == MANUAL_MODE and self.streaming):
+            self.set_stream(False, "DualSense入力更新の途絶")
         self.gamepad_last_poll = now
-        if sample is None:
-            if self.streaming:
-                self.set_stream(False, "DualSense未接続")
-            self.gamepad_status.set("DualSense未接続 · 1台をUSBで接続")
-        if self.calibrating and (sample is None or sample.cross):
+        if not connected:
+            self.gamepad_status.set("操作入力 GUI · DualSense待ち")
+            return
+        if self.previous_command_mode != MANUAL_MODE:
+            return
+        if self.calibrating and sample.cross:
             self.toggle_calibration()
         focused = self.root.focus_get() is not None
+        if not focused and self.manual_enable.get():
+            self.set_stream(False, "ウィンドウからフォーカスが外れた")
         intent = self.gamepad_control.update(sample, now=now, can_drive=self.can_arm() and focused,
                                              can_calibrate=self.can_calibrate() and focused and not self.calibrating)
         if self.manual_enable.get() and not intent.enabled:
@@ -357,8 +363,7 @@ class Console:
             self.write_log("駆動許可を解除 · DualSenseのR1解放または停止")
         elif not self.manual_enable.get() and intent.enabled:
             self.manual_enable.set(True)
-        if sample is not None:
-            self.gamepad_status.set("DualSense接続 · R1駆動中" if intent.enabled else "DualSense接続 · R1待ち")
+        self.gamepad_status.set("操作入力 DualSense · R1駆動中" if intent.enabled else "操作入力 DualSense · R1待ち")
         if intent.toggle_frame and focused and not self.calibrating:
             self.manual_frame.set("world" if self.manual_frame.get() == "body" else "body")
         if intent.calibrate:
@@ -416,7 +421,7 @@ class Console:
     def refresh(self):
         mode = int(self.command_mode.get()[0])
         if mode == MANUAL_MODE:
-            gamepad = self.manual_source.get() == "DualSense"
+            gamepad = self.gamepad_active
             limit = self.read("manual_limit")
             vx, vy = ((self.gamepad_intent.vx * limit, self.gamepad_intent.vy * limit)
                       if gamepad else self.manual_velocity())
@@ -535,9 +540,8 @@ class Console:
 
     def controls(self):
         manual = self.previous_command_mode == MANUAL_MODE
-        gamepad = self.manual_source.get() == "DualSense"
-        manual_available = self.mode == 2 and self.manual_limit_supported and (
-            not gamepad or bool(self.gamepad_device and self.gamepad_device.name))
+        gamepad = self.gamepad_active
+        manual_available = self.mode == 2 and self.manual_limit_supported
         can_send = self.online and not self.streaming and not self.calibrating
         self.send_button.configure(state="normal" if can_send and not manual else "disabled")
         self.stream_button.configure(state="normal" if can_send and (not manual or manual_available) else "disabled")

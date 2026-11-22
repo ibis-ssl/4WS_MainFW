@@ -116,11 +116,11 @@ Tkでの操作とHALモックでの停止確認に加え、全4輪を浮かせ�
 
 ### DualSenseで手動操作
 
-PCにDualSenseを1台USB接続し、下記のコマンドでGUIを起動する。種別6の操作入力で「DualSense」を選ぶ。SW7=2で操舵校正を済ませ、「連続送信」で駆動許可待ちになったら、両スティックを中立にし、R1を押す。速度・機体加速度の上限と荷重移動FFはGUIの設定を使う。
+PCにDualSenseを1台USB接続し、下記のコマンドでGUIを起動する。手動操作が最初に開き、接続済みのDualSenseを自動検出して優先する。未接続時はGUIで操作できる。SW7=2で操舵校正を済ませ、「連続送信」で駆動許可待ちになったら、両スティックを中立にし、R1を押す。速度・機体加速度の上限と荷重移動FFはGUIの設定を使う。
 
 ```powershell
-uv run --locked --extra dualsense main-rtt-gui
-uv run --locked --extra dualsense python -m main_rtt.dualsense --seconds 3
+uv run --locked main-rtt-gui
+uv run --locked python -m main_rtt.dualsense --seconds 3
 ```
 
 2行目は検出名と入力範囲を表示する確認コマンドで、RTT接続を使用しない。
@@ -135,7 +135,7 @@ uv run --locked --extra dualsense python -m main_rtt.dualsense --seconds 3
 | △ | R1を放してスティックが中立のときに、機体座標／床座標を切り替える |
 | Optionsを1秒長押し | 連続送信停止中に、R1を放して両スティックを中立にして全軸の操舵初期校正を開始 |
 
-スティックの不感帯は15%。DualSenseを選択中の並進・旋回指令はコントローラー入力を使い、GUIの速度・角度入力からは送らない。USB切断、GUIのフォーカス喪失、RTT切断で駆動を解除する。復帰後は連続送信の再開と、中立状態からのR1押し直しが必要。手動操作にキック・ドリブラーの割り当てはない。
+スティックの不感帯は15%。接続中の並進・旋回指令はDualSenseを使う。手動操作中にUSBを接続または切断すると駆動許可を解除し、進行中の校正を中止する。連続送信中は停止指令を1回送って送信を終了し、切替前のGUI速度はゼロに戻す。入力処理が150 ms以上止まった場合、フォーカス喪失やRTT切断でも駆動を解除する。復帰後は連続送信の再開と、DualSenseでは中立状態からのR1押し直し、GUIでは駆動許可の再操作が必要。手動操作にキック・ドリブラーの割り当てはない。
 
 ### RTTスクリプト試験
 

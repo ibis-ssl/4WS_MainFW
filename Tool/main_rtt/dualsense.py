@@ -158,7 +158,7 @@ def main():
     try:
         device = DualSense()
     except ImportError:
-        parser.error("uv run --extra dualsense で起動してください")
+        parser.error("プロジェクトのルートから uv run で起動してください")
     samples = []
     name = None
     try:

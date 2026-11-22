@@ -7,3 +7,5 @@ MainのDebug／Releaseをビルドし、ReleaseをST-Link SN `004500293033510735
 実接続のUSB DualSenseをSDLで認識。入力を与えず3秒間・147サンプルを取得し、スティックの読み取り絶対値は最大1,413で、すべての割当ボタンが解放だった。GUIの「DualSense」選択時に `vx=vy=ω=0`、`STOP=1`、駆動許可と送信は無効であることを確認した。模擬入力では左右・前後・旋回の符号、不感帯、L1の25%制限、R1の解放と中立からの再許可、×、切断、座標切替と校正の長押しを確認した。物理スティック・ボタン操作とコントローラーからの駆動は未実施。
 
 ログは `build/hardware/dualsense-20261122/` の `flash.txt`、`elf-sha256.txt`、`post-flash-rtt.jsonl`、`usb-neutral.json`、`gui-neutral.json`。操作方法は[DualSenseで手動操作](../../atlas_bringup.md#dualsenseで手動操作)。
+
+自動検出を有効にした後、追加オプションなしでGUIを起動し、USBのDualSenseを優先した手動操作画面が開くことを確認した。無操作のままRTTの接続と状態読取りができ、駆動許可・連続送信とも無効、送信指令件数は0だった。模擬の接続・切断と入力更新途絶では停止パケットを作り、再接続時のR1押しっぱなしや古いGUIの速度指令で再開しないことを確認した。実機の抜き差しによる駆動停止は未検証。結果は `build/hardware/dualsense-20261122/auto-gui-neutral.json`。
