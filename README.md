@@ -10,7 +10,7 @@ Classic CAN転送と旧電源基板通信、Orion形式のCANテレメトリー�
 
 車輪を浮かせた状態でG0だけの速度制御を比較する場合は `uv run c610-bench --arm` を使用します。[比較試験の手順](doc/atlas_bringup.md#c610のg0比較試験)
 
-PC上で機体応答を確認するには `uv run --locked --extra simulation chassis-sim` を使用します。同じ速度パッド・並進・旋回の入力を実機へ送る場合は、新しいMain FWと `uv run main-rtt-gui` を使い、SW7を **2** にします。実機では電源基板のバッテリー電圧と各輪のローター回転数から駆動可能電流を見積もり、参照加速度を調整します。[機体シミュレーター](doc/chassis_simulator.md) · [実機の手動操作](doc/atlas_bringup.md#rttで機体を手動操作)
+PC上で機体応答を確認するには `uv run --locked --extra simulation chassis-sim` を使用します。同じ速度パッド・並進・旋回の入力を実機へ送る場合は、新しいMain FWと `uv run main-rtt-gui` を使い、SW7を **2** にします。機体加速度上限は0.1～20.0 m/s²で設定できます。実機では電源基板のバッテリー電圧と各輪のローター回転数から駆動可能電流を見積もり、参照加速度を調整します。[機体シミュレーター](doc/chassis_simulator.md) · [実機の手動操作](doc/atlas_bringup.md#rttで機体を手動操作)
 
 CANはVIO修正後の2026-10-09に両バスの実機受信とOrion形式の解析を確認しました。CAN2では受信キュー満杯による破棄が継続しており、負荷時の取りこぼし対策が残っています。OLEDはSDA=PB7・SCL=PA15（J18-3）で、内部プルアップのまま50→100→200→400 kHzへ段階的に上げ、400 kHz設定で60秒間の画面転送エラー0・約10回/秒の更新を確認しました。現在は400 kHz設定です。実際のSCL周波数・立上り時間の波形確認は未実施です。IMUは実機取得を確認済みです。
 

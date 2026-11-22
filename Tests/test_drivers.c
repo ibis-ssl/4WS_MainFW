@@ -1091,6 +1091,13 @@ static void test_rtt_manual(void)
     assert(strcmp(rtt_output, "REJECT cmd\n") == 0);
     manual_limit_mm_s = 0;
 
+    manual_accel_mm_s2 = 20001U;
+    rtt_manual_command(0, 0, 0, 0, true);
+    assert(strcmp(rtt_output, "REJECT cmd\n") == 0);
+    manual_accel_mm_s2 = 20000U;
+    rtt_manual_command(0, 0, 0, 0, true);
+    assert(app_upper_input_read(mock_tick).manual_accel_mm_s2 == 20000U);
+    manual_accel_mm_s2 = 0;
     rtt_manual_command(0, 0, 0, 0, true);
     assert(app_upper_input_read(mock_tick).manual_limit_mm_s == 100U);
     assert(app_upper_input_read(mock_tick).manual_accel_mm_s2 == 5000U);

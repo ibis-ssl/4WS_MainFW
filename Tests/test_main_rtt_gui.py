@@ -92,6 +92,8 @@ class PacketTests(unittest.TestCase):
         tuned = replace(command, manual_accel=2.5, manual_ff=False).packet()
         self.assertEqual(struct.unpack_from(">H", tuned, 40)[0], 2500)
         self.assertEqual(tuned[42], 1)
+        max_accel = replace(command, manual_accel=20.0).packet()
+        self.assertEqual(struct.unpack_from(">H", max_accel, 40)[0], 20000)
         packet_10 = replace(command, manual_limit=.01).packet()
         self.assertEqual(struct.unpack_from(">H", packet_10, 38)[0], 10)
         vx, vy = limit_translation(-3, 4, .10)
@@ -102,7 +104,7 @@ class PacketTests(unittest.TestCase):
         self.assertLessEqual(math.hypot(word(diagonal, 24), word(diagonal, 26)), 5000)
         for invalid in (replace(command, vy=4.001), replace(command, omega=-10.001), replace(command, kick=5),
                         replace(command, manual_limit=.009), replace(command, manual_limit=5.01),
-                        replace(command, manual_accel=.099), replace(command, manual_accel=10.1)):
+                        replace(command, manual_accel=.099), replace(command, manual_accel=20.001)):
             with self.assertRaises(ValueError):
                 invalid.packet()
 
