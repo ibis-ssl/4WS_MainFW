@@ -112,6 +112,7 @@ class Transmission:
     buttons: bool = False
     key: int = 0
     summary: str = ""
+    calibration: bool = False
 
 
 class RttClient:
@@ -167,6 +168,8 @@ class RttClient:
         last_summary = None
         last_key_ack = None
         manual_stalled = False
+        calibration_attempted = calibration_running = False
+        last_calibration_keep = float("-inf")
 
         def send(kind, line, now, detail=None):
             link.sendall(line + b"\n")
@@ -190,17 +193,34 @@ class RttClient:
                     self.events.put(("manual_expired", None))
                 if not state.key:
                     needs_release = False
+                wants_calibration = state.calibration and now - gui_at < MANUAL_GUI_TIMEOUT
+                if not state.calibration and not calibration_running and not any(
+                        kind == "cal-init" for kind, _, _ in pending):
+                    calibration_attempted = False
                 if sw is not None and len(pending) < 4:
                     if button_open and not state.buttons:
                         send("off", b"btn off", now)
                         button_open = neutral_seen = False
-                    elif state.buttons and 0 <= sw <= 9 and not any(kind == "button" for kind, _, _ in pending):
+                    elif state.buttons and not state.calibration and 0 <= sw <= 9 and not any(kind == "button" for kind, _, _ in pending):
                         key = state.key if neutral_seen and not needs_release else 0
                         if key != previous_key or now - last_button >= .04:
                             send("button", f"btn {sw} {key:02X}".encode(), now, key)
                             last_button, previous_key, button_open = now, key, True
-                    if len(pending) < 4 and not manual_stalled and state.packet and (state.once != once or
-                            (state.streaming and now - last_cmd >= 1 / state.rate)):
+                    if len(pending) < 4 and calibration_running and not wants_calibration:
+                        send("cal-stop", b"stop", now)
+                        calibration_running = False
+                    elif wants_calibration and not calibration_attempted and not pending and 0 <= sw <= 3:
+                        send("cal-init", b"init", now)
+                        calibration_attempted = True
+                        last_calibration_keep = now
+                    elif (len(pending) < 4 and calibration_running and now - last_calibration_keep >= .10
+                          and not any(kind == "cal-keep" for kind, _, _ in pending)):
+                        send("cal-keep", b"init_keep", now)
+                        last_calibration_keep = now
+                    if (len(pending) < 4 and not state.calibration and not calibration_running
+                        and not any(kind in ("cal-init", "cal-stop") for kind, _, _ in pending)
+                        and not manual_stalled and state.packet and (state.once != once or
+                            (state.streaming and now - last_cmd >= 1 / state.rate))):
                         packet = bytearray(state.packet)
                         packet[1] = counter
                         counter = (counter + 1) % 201
@@ -238,6 +258,9 @@ class RttClient:
                             active = True
                             self.events.put(("connected", None))
                         self.events.put(("status", (status, sent)))
+                        if calibration_running and status.get("cal") not in (None, "RUNNING"):
+                            calibration_running = False
+                            self.events.put(("calibration_end", status["cal"]))
                     elif kind in ("button", "off") and line in ("OK btn", "REJECT btn"):
                         if line == "OK btn" and detail != last_key_ack:
                             self.events.put(("button", detail))
@@ -249,6 +272,13 @@ class RttClient:
                             if detail:
                                 needs_release = True
                                 self.events.put(("button_rejected", None))
+                    elif kind == "cal-init" and line in ("OK init", "REJECT init"):
+                        calibration_running = line == "OK init"
+                        self.events.put(("calibration_start", calibration_running))
+                    elif kind == "cal-keep" and line == "OK init_keep":
+                        pass
+                    elif kind == "cal-stop" and line == "OK stop":
+                        self.events.put(("calibration_end", "STOPPED"))
                     elif kind == "cmd" and line in ("OK cmd", "REJECT cmd"):
                         single, summary = detail
                         if line == "OK cmd" and summary != last_summary:
@@ -263,6 +293,11 @@ class RttClient:
                 if len(incoming) > 1024:
                     raise ValueError("RTT応答が長すぎます")
         finally:
+            if calibration_running or any(kind == "cal-init" for kind, _, _ in pending):
+                try:
+                    link.sendall(b"stop\n")
+                except OSError:
+                    pass
             if button_open:
                 try:
                     link.sendall(b"btn off\n")

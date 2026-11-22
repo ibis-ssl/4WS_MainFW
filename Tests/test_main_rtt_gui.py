@@ -138,7 +138,15 @@ class FakeMain(socketserver.StreamRequestHandler):
             line = data.decode().strip()
             self.server.received.append(line)
             if line == "input_status":
-                reply = b"INPUT sw=3 src=NONE hz=0 cm4=0 buttons=0 key=00\n"
+                reply = f"INPUT sw=3 src=NONE hz=0 cm4=0 buttons=0 key=00 cal={self.server.calibration}\n".encode()
+            elif line == "init":
+                self.server.calibration = "RUNNING"
+                reply = b"OK init\n"
+            elif line == "init_keep":
+                reply = b"OK init_keep\n"
+            elif line == "stop":
+                self.server.calibration = "STOPPED"
+                reply = b"OK stop\n"
             elif line.startswith("btn "):
                 reply = b"OK btn\n"
             elif line.startswith("cmd "):
@@ -156,6 +164,7 @@ class TransportTests(unittest.TestCase):
         self.server = socketserver.ThreadingTCPServer(("127.0.0.1", 0), FakeMain)
         self.server.daemon_threads = True
         self.server.received = []
+        self.server.calibration = "IDLE"
         self.thread = threading.Thread(target=self.server.serve_forever, kwargs={"poll_interval": .03}, daemon=True)
         self.thread.start()
         self.client = RttClient(*self.server.server_address)
@@ -226,6 +235,14 @@ class TransportTests(unittest.TestCase):
         self.client.update(replace(state, packet=packet))
         self.wait(lambda: len(self.received("cmd ")) > count)
         self.assertEqual(bytes.fromhex(self.received("cmd ")[-1][4:])[22] & 8, 8)
+
+    def test_calibration_keepalive_and_cancel(self):
+        self.client.update(Transmission(calibration=True))
+        self.wait(lambda: self.received("init_keep"))
+        self.assertEqual(self.server.received.count("init"), 1)
+        self.client.update(Transmission())
+        self.wait(lambda: self.server.calibration == "STOPPED")
+        self.assertFalse(self.received("cmd "))
 
 
 if __name__ == "__main__":

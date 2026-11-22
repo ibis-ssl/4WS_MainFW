@@ -58,6 +58,8 @@ class Console:
         self.mode = None
         self.previous_command_mode = 3
         self.manual_status = None
+        self.calibration_state = None
+        self.calibrating = False
         self.manual_limit_supported = False
         self.manual_yaw = 0.0
         self.streaming = self.buttons_active = False
@@ -140,6 +142,8 @@ class Console:
         ttk.Label(left, textvariable=self.key_text, font=("Consolas", 11)).pack(anchor="w")
         ttk.Label(left, text="矢印・Enterでも操作できます").pack(anchor="w", pady=(5, 0))
         ttk.Button(left, text="ボタン操作を解除", command=self.release_remote).pack(anchor="w", pady=(12, 0))
+        self.calibration_button = ttk.Button(left, text="操舵初期校正", command=self.toggle_calibration)
+        self.calibration_button.pack(anchor="w", pady=(6, 0))
 
         right = ttk.LabelFrame(panes, text="上位指令", padding=12)
         right.grid(row=0, column=1, sticky="nsew")
@@ -376,10 +380,24 @@ class Console:
         self.preview.set(summary)
         if self.client:
             self.client.update(Transmission(command.packet(), int(self.read("rate")), self.streaming, self.once,
-                                            self.buttons_active, self.key, summary))
+                                            self.buttons_active, self.key, summary, self.calibrating))
+
+    def toggle_calibration(self):
+        if self.calibrating:
+            self.calibrating = False
+        elif self.can_calibrate():
+            self.calibrating = True
+            self.release_remote()
+            self.write_log("全4軸の操舵初期校正を要求")
+        self.refresh()
+        self.controls()
+
+    def can_calibrate(self):
+        return (self.online and self.mode in (0, 1, 2, 3) and self.calibration_state is not None
+                and not self.streaming and not self.key)
 
     def press(self, bit, pad):
-        if self.online and self.mode is not None and 0 <= self.mode <= 9 and not self.key:
+        if self.online and self.mode is not None and 0 <= self.mode <= 9 and not self.key and not self.calibrating:
             pad.focus_set()
             self.key, self.pressed_at = bit, time.monotonic()
             self.buttons_active = True
@@ -443,20 +461,22 @@ class Console:
     def controls(self):
         manual = self.previous_command_mode == MANUAL_MODE
         manual_available = self.mode == 2 and self.manual_limit_supported
-        can_send = self.online and not self.streaming
+        can_send = self.online and not self.streaming and not self.calibrating
         self.send_button.configure(state="normal" if can_send and not manual else "disabled")
         self.stream_button.configure(state="normal" if can_send and (not manual or manual_available) else "disabled")
         self.stop_button.configure(state="normal" if self.streaming else "disabled")
         can_arm = (manual and self.online and self.streaming and manual_available
                    and self.manual_status in ("READY", "ACTIVE"))
         self.arm.configure(state="normal" if can_arm else "disabled")
+        self.calibration_button.configure(text="操舵校正を中止" if self.calibrating else "操舵初期校正",
+                                          state="normal" if self.calibrating or self.can_calibrate() else "disabled")
         available = not (self.searching or self.retiring or self.client or self.retry_due is not None)
         self.probe_select.configure(state="readonly" if available and self.probes else "disabled")
         self.search_button.configure(state="normal" if available else "disabled")
         connect_allowed = self.client or self.retry_due is not None or (available and self.probe_text.get() in self.probes)
         self.connect_button.configure(text="切断" if self.client else "再接続を中止" if self.retry_due is not None else "接続",
                                       state="normal" if connect_allowed else "disabled")
-        allowed = self.online and self.mode is not None and 0 <= self.mode <= 9
+        allowed = self.online and self.mode is not None and 0 <= self.mode <= 9 and not self.calibrating
         operations = OPERATIONS.get(0 if self.mode in (0, 1, 2) else 5 if self.mode == 6 else self.mode, {})
         for bit, (widget, arrow) in self.pad_buttons.items():
             widget.configure(text=f"{arrow}\n{operations.get(bit, '—')}", state="normal" if allowed else "disabled")
@@ -524,6 +544,8 @@ class Console:
         self.client = None
         self.mode = None
         self.manual_status = None
+        self.calibration_state = None
+        self.calibrating = False
         self.manual_limit_supported = False
         self.manual_yaw = 0.0
         self.clear_manual_permission("RTT切断")
@@ -578,6 +600,9 @@ class Console:
                 self.controls()
                 self.write_log("Main RTTの応答を確認")
             elif event == "mode":
+                if self.calibrating:
+                    self.calibrating = False
+                    self.write_log("SW7の切替で操舵校正を中止")
                 self.mode = data
                 if self.previous_command_mode == MANUAL_MODE and self.streaming and data != 2:
                     self.set_stream(False, "SW7の切替")
@@ -587,6 +612,7 @@ class Console:
                 self.controls()
             elif event == "status":
                 info, count = data
+                self.calibration_state = info.get("cal")
                 self.manual_status = info.get("manual")
                 self.manual_limit_supported = "limit" in info
                 self.manual_yaw = math.degrees(int(info.get("yaw", "0")) * .001)
@@ -609,6 +635,18 @@ class Console:
                 self.write_log("REJECT btn · SW7や物理ボタンの状態を確認してください")
             elif event == "command":
                 self.write_log(data)
+            elif event == "calibration_start":
+                self.write_log("操舵初期校正中" if data else "操舵初期校正を拒否 · SW7・停止状態・CAN帰還を確認")
+                if not data:
+                    self.calibrating = False
+                    self.refresh()
+                    self.controls()
+            elif event == "calibration_end":
+                self.calibrating = False
+                message = {"DONE": "完了", "STOPPED": "中止", "TIMEOUT": "タイムアウト"}.get(data, data)
+                self.write_log(f"操舵初期校正 · {message}")
+                self.refresh()
+                self.controls()
             elif event == "manual_expired":
                 if self.previous_command_mode == MANUAL_MODE:
                     self.set_stream(False, "GUI応答の途絶")

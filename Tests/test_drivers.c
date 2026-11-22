@@ -513,6 +513,7 @@ static bool inject_range_reply(unsigned int bus)
 }
 
 static bool mock_power_silent;
+static bool mock_slow_steer_can2_silent, mock_steer_can2_invalid;
 static uint8_t mock_initial_angle;
 static uint8_t mock_g0_rpm;
 static void motor_ticks(unsigned int ms, uint16_t key_adc, bool c610_can2, uint8_t calibration_state)
@@ -535,9 +536,10 @@ static void motor_ticks(unsigned int ms, uint16_t key_adc, bool c610_can2, uint8
                     cal[6] = 0;
                     cal[7] = 2;
                 }
-                inject(bus, (uint16_t)(0x510U + first), cal);
+                if (bus == 0U || !mock_slow_steer_can2_silent) { inject(bus, (uint16_t)(0x510U + first), cal); }
             } else {
-                inject(bus, (uint16_t)(0x230U + first), zeros);
+                const uint8_t invalid[8] = {0, 0x80, 0, 0, 0, 0x80, 0, 0};
+                inject(bus, (uint16_t)(0x230U + first), bus == 1U && mock_steer_can2_invalid ? invalid : zeros);
                 bool has_reply = inject_startup_reply(bus) || inject_range_reply(bus);
                 if (bus == 0 || c610_can2) {
                     uint8_t feedback[8] = {0};
@@ -1126,6 +1128,61 @@ static void test_rtt_manual(void)
     assert_stop(0); assert_stop(1);
 }
 
+static void test_rtt_manual_slow_feedback(void)
+{
+    assert(app_init());
+    mock_gpio_low = 2;
+    motor_ticks(800, 4095, true, 3);
+    rtt_manual_command(0, 0, 0, 0, true);
+    mock_slow_steer_can2_silent = true;
+    for (unsigned int i = 0; i < 90U; ++i) {
+        rtt_manual_command(50, 0, 0, 0, false);
+        motor_ticks(35, 4095, true, 3);
+        assert(strcmp(app_motor_manual_status(), "ACTIVE") == 0);
+    }
+    mock_steer_can2_invalid = true;
+    motor_ticks(2, 4095, true, 3);
+    assert(strcmp(app_motor_manual_reason(), "FEEDBACK") == 0);
+    assert_stop(0); assert_stop(1);
+    rtt_manual_command(0, 0, 0, 0, true);
+    motor_ticks(40, 4095, true, 3);
+    assert(strcmp(app_motor_manual_status(), "WAIT") == 0);
+}
+
+static void test_rtt_upper_calibration(void)
+{
+    assert(app_init());
+    motor_ticks(800, 4095, true, 3);
+    for (unsigned int mode = 0; mode <= 2U; ++mode) {
+        mock_gpio_low = mode;
+        motor_ticks(35, 4095, true, 3);
+        rtt_input = "drive+\n";
+        motor_ticks(2, 4095, true, 3);
+        assert(strcmp(rtt_output, "REJECT drive\n") == 0);
+        rtt_input = "init\n";
+        motor_ticks(2, 4095, true, 3);
+        assert(strcmp(rtt_output, "OK init\n") == 0);
+        assert(strcmp(app_motor_rtt_calibration(), "RUNNING") == 0);
+        assert(latest_tx(0, 0x350)->data[0] == 3U && latest_tx(1, 0x352)->data[1] == 3U);
+        motor_ticks(350, 4095, true, 2);
+        rtt_input = "init_keep\n";
+        motor_ticks(2, 4095, true, 2);
+        assert(strcmp(rtt_output, "OK init_keep\n") == 0);
+        motor_ticks(250, 4095, true, 2);
+        assert(strcmp(app_motor_rtt_calibration(), "RUNNING") == 0);
+        motor_ticks(50, 4095, true, 3);
+        assert(strcmp(app_motor_rtt_calibration(), "DONE") == 0);
+        assert_stop(0); assert_stop(1);
+    }
+    rtt_input = "init\n";
+    motor_ticks(2, 4095, true, 3);
+    assert(strcmp(rtt_output, "OK init\n") == 0);
+    mock_gpio_low = 1;
+    motor_ticks(3, 4095, true, 3);
+    assert(strcmp(app_motor_rtt_calibration(), "STOPPED") == 0);
+    assert_stop(0); assert_stop(1);
+}
+
 static void test_rtt_buttons(void)
 {
     assert(app_init());
@@ -1308,6 +1365,8 @@ int main(int argc, char **argv)
     if (argc>1 && strcmp(argv[1],"upper-oled")==0) { test_upper_oled(); puts("PASS: SW7, RTT priority, firmware IDs and OLED pages"); return 0; }
     if (argc>1 && strcmp(argv[1],"rtt-buttons")==0) { test_rtt_buttons(); puts("PASS: RTT button mode, release, lease and physical takeover"); return 0; }
     if (argc>1 && strcmp(argv[1],"rtt-manual")==0) { test_rtt_manual(); puts("PASS: RTT manual drive, steering, lease and mode interlocks"); return 0; }
+    if (argc>1 && strcmp(argv[1],"rtt-manual-slow")==0) { test_rtt_manual_slow_feedback(); puts("PASS: slow calibration telemetry and fast-angle disconnect"); return 0; }
+    if (argc>1 && strcmp(argv[1],"rtt-upper-cal")==0) { test_rtt_upper_calibration(); puts("PASS: RTT calibration and keepalive in SW7 0-2"); return 0; }
     if (argc>1 && strcmp(argv[1],"power-fw")==0) { test_power_firmware(); puts("PASS: power firmware update, recovery after lost block ACK and boot verification"); return 0; }
     test_can(); test_uart(); test_adc_switch(); test_buzzer(); test_power();
     test_control_timer();
