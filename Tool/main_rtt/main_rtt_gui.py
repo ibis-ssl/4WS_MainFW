@@ -87,7 +87,10 @@ class Console:
         self.manual_frame = tk.StringVar(value="body")
         self.manual_yaw_mode = tk.StringVar(value="角速度")
         self.manual_input = tk.StringVar(value="成分 (vx, vy)")
-        self.gamepad_status = tk.StringVar(value="操作入力 GUI · DualSense待ち")
+        self.gamepad_status = tk.StringVar(value="未接続")
+        self.gamepad_operation = tk.StringVar(value="手動操作入力 GUI")
+        self.gamepad_sticks = tk.StringVar(value="左 —\n右 —")
+        self.gamepad_buttons = tk.StringVar(value="R1 —   L1 —   × —   △ —   Options —")
         self.gamepad_active = False
         self.gamepad_control = PadControl()
         self.gamepad_intent = Intent()
@@ -96,7 +99,7 @@ class Console:
         try:
             self.gamepad_device = DualSense()
         except (ImportError, RuntimeError) as error:
-            self.gamepad_status.set(f"操作入力 GUI · DualSense初期化失敗 {error}")
+            self.gamepad_status.set(f"初期化エラー · {error}")
         self.log_path = None
         try:
             directory = ROOT / "build/hardware"
@@ -140,8 +143,10 @@ class Console:
         panes = ttk.Frame(window)
         panes.pack(fill="x")
         panes.columnconfigure(1, weight=1)
-        left = ttk.LabelFrame(panes, text="5方向ボタン", padding=12)
-        left.grid(row=0, column=0, sticky="nsew", padx=(0, 12))
+        left_column = ttk.Frame(panes)
+        left_column.grid(row=0, column=0, sticky="nsew", padx=(0, 12))
+        left = ttk.LabelFrame(left_column, text="5方向ボタン", padding=12)
+        left.pack(fill="x")
         ttk.Label(left, textvariable=self.mode_text).pack(anchor="w")
         pad = ttk.Frame(left, takefocus=True)
         pad.pack(pady=12)
@@ -159,6 +164,13 @@ class Console:
         ttk.Button(left, text="ボタン操作を解除", command=self.release_remote).pack(anchor="w", pady=(12, 0))
         self.calibration_button = ttk.Button(left, text="操舵初期校正", command=self.toggle_calibration)
         self.calibration_button.pack(anchor="w", pady=(6, 0))
+
+        gamepad = ttk.LabelFrame(left_column, text="DualSense", padding=8)
+        gamepad.pack(fill="x", pady=(8, 0))
+        ttk.Label(gamepad, textvariable=self.gamepad_status, wraplength=244).pack(anchor="w")
+        ttk.Label(gamepad, textvariable=self.gamepad_operation).pack(anchor="w")
+        ttk.Label(gamepad, textvariable=self.gamepad_sticks).pack(anchor="w", pady=(4, 0))
+        ttk.Label(gamepad, textvariable=self.gamepad_buttons, wraplength=244).pack(anchor="w")
 
         right = ttk.LabelFrame(panes, text="上位指令", padding=12)
         right.grid(row=0, column=1, sticky="nsew")
@@ -271,7 +283,6 @@ class Console:
                     DEFAULT_MANUAL_ACCEL, "m/s²", 0, 1)
         ttk.Checkbutton(cap, text="荷重移動FF", variable=self.manual_ff, command=self.refresh).grid(
             row=1, column=0, sticky="w", padx=4)
-        ttk.Label(cap, textvariable=self.gamepad_status).grid(row=2, column=0, columnspan=2, sticky="w", padx=4)
 
     def slider(self, parent, key, title, low, high, step, default, unit, row, col):
         frame = ttk.Frame(parent, padding=(4, 4))
@@ -347,9 +358,12 @@ class Console:
             self.set_stream(False, "DualSense入力更新の途絶")
         self.gamepad_last_poll = now
         if not connected:
-            self.gamepad_status.set("操作入力 GUI · DualSense待ち")
+            self.show_gamepad_input(None)
+            self.gamepad_operation.set("手動操作入力 GUI")
             return
+        self.show_gamepad_input(sample)
         if self.previous_command_mode != MANUAL_MODE:
+            self.gamepad_operation.set("機体の手動操作で使用")
             return
         if self.calibrating and sample.cross:
             self.toggle_calibration()
@@ -363,7 +377,15 @@ class Console:
             self.write_log("駆動許可を解除 · DualSenseのR1解放または停止")
         elif not self.manual_enable.get() and intent.enabled:
             self.manual_enable.set(True)
-        self.gamepad_status.set("操作入力 DualSense · R1駆動中" if intent.enabled else "操作入力 DualSense · R1待ち")
+        if intent.enabled:
+            operation = "駆動許可"
+        elif not self.streaming:
+            operation = "送信停止中"
+        elif not self.can_arm():
+            operation = "Mainの駆動準備待ち"
+        else:
+            operation = "中立からR1で駆動許可"
+        self.gamepad_operation.set(operation)
         if intent.toggle_frame and focused and not self.calibrating:
             self.manual_frame.set("world" if self.manual_frame.get() == "body" else "body")
         if intent.calibrate:
@@ -372,6 +394,22 @@ class Console:
             self.gamepad_intent = intent
             self.refresh()
         self.controls()
+
+    def show_gamepad_input(self, sample):
+        if sample is None:
+            self.gamepad_status.set("未接続")
+            self.gamepad_sticks.set("左 —\n右 —")
+            self.gamepad_buttons.set("R1 —   L1 —   × —   △ —   Options —")
+            return
+        self.gamepad_status.set(f"接続中 · {self.gamepad_device.name}")
+        # 不感帯適用前の読み取り値を、操作と同じ前・左が正の向きで表示する。
+        left_x, left_y, right_x, right_y = (
+            round(-value * 100 / 32768) for value in (sample.left_x, sample.left_y, sample.right_x, sample.right_y)
+        )
+        self.gamepad_sticks.set(f"左  前 {left_y:+4d}%  左 {left_x:+4d}%\n右  上 {right_y:+4d}%  左 {right_x:+4d}%")
+        buttons = (("R1", sample.r1), ("L1", sample.l1), ("×", sample.cross),
+                   ("△", sample.triangle), ("Options", sample.options))
+        self.gamepad_buttons.set("   ".join(f"{name} {'押' if pressed else '離'}" for name, pressed in buttons))
 
     def manual_input_changed(self):
         polar = self.manual_input.get() == "速さ・方向"

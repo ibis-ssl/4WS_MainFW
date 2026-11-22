@@ -179,6 +179,7 @@ class ReconnectTests(unittest.TestCase):
         root.withdraw()
         self.addCleanup(root.destroy)
         device = Mock(poll=Mock(return_value=None))
+        device.name = "DualSense Wireless Controller"
         with (tempfile.TemporaryDirectory() as directory,
               patch("main_rtt.main_rtt_gui.ROOT", Path(directory)),
               patch("main_rtt.main_rtt_gui.DualSense", return_value=device),
@@ -200,6 +201,8 @@ class ReconnectTests(unittest.TestCase):
 
             stopped = poll(Sample(r1=True))
             self.assertTrue(gui.gamepad_active)
+            self.assertIn("接続中 · DualSense Wireless Controller", gui.gamepad_status.get())
+            self.assertIn("R1 押", gui.gamepad_buttons.get())
             self.assertFalse(stopped.streaming or gui.manual_enable.get())
             self.assertEqual((stopped.once, stopped.packet[22] & 8), (1, 8))
             gui.set_stream(True)
@@ -210,9 +213,13 @@ class ReconnectTests(unittest.TestCase):
             running = poll(Sample(left_x=-32768, r1=True))
             self.assertTrue(gui.manual_enable.get())
             self.assertEqual(word(running.packet, 26), 100)
+            self.assertIn("左 +100%", gui.gamepad_sticks.get())
 
             stopped = poll(None)
             self.assertFalse(gui.gamepad_active or stopped.streaming or gui.manual_enable.get())
+            self.assertEqual(gui.gamepad_status.get(), "未接続")
+            self.assertEqual(gui.gamepad_sticks.get(), "左 —\n右 —")
+            self.assertIn("R1 —", gui.gamepad_buttons.get())
             self.assertEqual((stopped.once, stopped.packet[22] & 8), (2, 8))
             self.assertEqual((word(stopped.packet, 24), word(stopped.packet, 26)), (0, 0))
             poll(Sample())

@@ -14,7 +14,7 @@ GUI、個別診断、解析の実装を置く。FWのビルド・書き込み・
 
 | コマンド | 用途 |
 |---|---|
-| `uv run --locked main-rtt-gui` | ST-Linkが1台ならMainへ自動接続する。手動操作ではUSB接続のDualSenseを自動検出し優先する。[接続・操作](../doc/atlas_bringup.md#rtt-gui) · [DualSenseの操作](../doc/atlas_bringup.md#dualsenseで手動操作) |
+| `uv run main-rtt-gui` | ST-Linkが1台ならMainへ自動接続する。DualSenseを自動検出し、接続と入力状態を表示する。[接続・操作](../doc/atlas_bringup.md#rtt-gui) · [DualSenseの操作](../doc/atlas_bringup.md#dualsenseで手動操作) |
 | `uv run --extra can-capture debug-motor-rtt` | RTT、両CAN、ID 0の軸診断を同時に記録。`--steer-repo` にステアFWのローカルパスを指定する。[試験手順](../doc/atlas_bringup.md#rttスクリプト試験) |
 | `uv run analyze-atlas-can` | 保存済みのCANRush CSVを解析。引数はCSVのパスと、任意の `--output` |
 | `uv run estimate-atlas-can` | CAN帯域の試算。Mainの試験周期を使う場合は `--c610-command-hz 100` |

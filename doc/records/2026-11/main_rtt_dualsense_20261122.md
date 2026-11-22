@@ -9,3 +9,5 @@ MainのDebug／Releaseをビルドし、ReleaseをST-Link SN `004500293033510735
 ログは `build/hardware/dualsense-20261122/` の `flash.txt`、`elf-sha256.txt`、`post-flash-rtt.jsonl`、`usb-neutral.json`、`gui-neutral.json`。操作方法は[DualSenseで手動操作](../../atlas_bringup.md#dualsenseで手動操作)。
 
 自動検出を有効にした後、追加オプションなしでGUIを起動し、USBのDualSenseを優先した手動操作画面が開くことを確認した。無操作のままRTTの接続と状態読取りができ、駆動許可・連続送信とも無効、送信指令件数は0だった。模擬の接続・切断と入力更新途絶では停止パケットを作り、再接続時のR1押しっぱなしや古いGUIの速度指令で再開しないことを確認した。実機の抜き差しによる駆動停止は未検証。結果は `build/hardware/dualsense-20261122/auto-gui-neutral.json`。
+
+入力表示の追加後は、引数なしのGUI起動経路で接続名、送信停止中、スティック4軸、割り当て5ボタンの解放表示を確認した。無操作時の入力表示は不感帯適用前で最大3%。RTT送信指令件数は0で、入力表示と駆動許可が独立していることを確認した。模擬入力でスティック端、R1の押下、切断後の表示消去も確認した。結果は `build/hardware/dualsense-20261122/live-input-display.json`。

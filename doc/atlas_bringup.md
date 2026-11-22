@@ -119,11 +119,11 @@ Tkでの操作とHALモックでの停止確認に加え、全4輪を浮かせ�
 PCにDualSenseを1台USB接続し、下記のコマンドでGUIを起動する。手動操作が最初に開き、接続済みのDualSenseを自動検出して優先する。未接続時はGUIで操作できる。SW7=2で操舵校正を済ませ、「連続送信」で駆動許可待ちになったら、両スティックを中立にし、R1を押す。速度・機体加速度の上限と荷重移動FFはGUIの設定を使う。
 
 ```powershell
-uv run --locked main-rtt-gui
-uv run --locked python -m main_rtt.dualsense --seconds 3
+uv run main-rtt-gui
+uv run python -m main_rtt.dualsense
 ```
 
-2行目は検出名と入力範囲を表示する確認コマンドで、RTT接続を使用しない。
+GUIの左側に接続名、送信停止・駆動許可などの操作状態、左右スティックの読み取り値、割り当てたボタンの押下状態を表示する。スティック表示は不感帯適用前で、連続送信を始める前でも入力を確認できる。2行目は3秒間の入力範囲を採取する確認コマンドで、RTT接続を使用しない。
 
 | 入力 | 操作 |
 |---|---|
