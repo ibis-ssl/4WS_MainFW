@@ -1163,6 +1163,31 @@ static void test_rtt_manual(void)
     assert_stop(0); assert_stop(1);
 }
 
+static void test_rtt_manual_braking(void)
+{
+    assert(app_init());
+    mock_gpio_low = 2;
+    motor_ticks(800, 4095, true, 3);
+    manual_limit_mm_s = 1000U;
+    rtt_manual_command(0, 0, 0, 0, true);
+    rtt_manual_command(1000, 0, 0, 0, false);
+    motor_ticks(8, 4095, true, 3);
+
+    /* 直進5 m/s²と減速6 m/s²に対応するローター速度の1周期差分を比較する。 */
+    int before = app_motor_debug_snapshot(mock_tick).axes[0].drive_target_rpm;
+    motor_ticks(2, 4095, true, 3);
+    int accelerating = app_motor_debug_snapshot(mock_tick).axes[0].drive_target_rpm;
+    assert(abs(accelerating - before - 35) <= 1);
+    rtt_manual_command(0, 0, 0, 0, false);
+    int braking = app_motor_debug_snapshot(mock_tick).axes[0].drive_target_rpm;
+    assert(abs(accelerating - braking - 42) <= 1);
+    motor_ticks(20, 4095, true, 3);
+    assert(app_motor_debug_snapshot(mock_tick).axes[0].drive_target_rpm == 0);
+    assert(strcmp(app_motor_manual_status(), "ACTIVE") == 0);
+    rtt_manual_command(-1000, 0, 0, 0, false);
+    assert(abs(app_motor_debug_snapshot(mock_tick).axes[0].drive_target_rpm + 35) <= 1);
+}
+
 static void test_rtt_manual_voltage(void)
 {
     assert(app_init());
@@ -1427,6 +1452,7 @@ int main(int argc, char **argv)
     if (argc>1 && strcmp(argv[1],"rtt-buttons")==0) { test_rtt_buttons(); puts("PASS: RTT button mode, release, lease and physical takeover"); return 0; }
     if (argc>1 && strcmp(argv[1],"rtt-manual")==0) { test_rtt_manual(); puts("PASS: RTT manual drive, steering, lease and mode interlocks"); return 0; }
     if (argc>1 && strcmp(argv[1],"rtt-manual-voltage")==0) { test_rtt_manual_voltage(); puts("PASS: RTT manual motoring limit uses the battery voltage"); return 0; }
+    if (argc>1 && strcmp(argv[1],"rtt-manual-braking")==0) { test_rtt_manual_braking(); puts("PASS: RTT manual braking and acceleration limits"); return 0; }
     if (argc>1 && strcmp(argv[1],"rtt-manual-slow")==0) { test_rtt_manual_slow_feedback(); puts("PASS: slow calibration telemetry and fast-angle disconnect"); return 0; }
     if (argc>1 && strcmp(argv[1],"rtt-upper-cal")==0) { test_rtt_upper_calibration(); puts("PASS: RTT calibration and keepalive in SW7 0-2"); return 0; }
     if (argc>1 && strcmp(argv[1],"power-fw")==0) { test_power_firmware(); puts("PASS: power firmware update, recovery after lost block ACK and boot verification"); return 0; }

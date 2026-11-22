@@ -549,7 +549,8 @@ static const float manual_y[WHEEL_COUNT] = {-0.052f, -0.044f, 0.044f, 0.052f};
 static const float rpm_per_mps = 60.0f * 3.3f / (6.283185307f * 0.009f);
 static const float manual_yaw_accel = 50.26548f;
 static const float manual_force_per_amp = 0.005f * 3.3f / 0.009f;
-static const float manual_floor_friction = 1.4f;
+static const float manual_floor_friction = 2.0f;
+static const float manual_brake_ratio = 1.2f;
 /* DJIのP36出力軸の速度定数と、C610使用時の24 V無負荷点を同じ電圧定義で使う。 */
 static const float manual_rotor_rpm_per_volt = 32.96f * 36.0f;
 static const float manual_c610_voltage_ratio = 500.0f / (32.96f * 24.0f);
@@ -693,6 +694,15 @@ static bool manual_targets(const upper_input_t *input, float dt, float battery_v
     float ax = (vx - manual_vx) / dt, ay = (vy - manual_vy) / dt;
     if (!input->manual_world) { ax += rotation_x; ay += rotation_y; }
     float norm = hypotf(ax, ay), accel_limit = input->manual_accel_mm_s2 * 0.001f;
+    float along = ax * manual_vx + ay * manual_vy;
+    if (norm > accel_limit && along < 0.0f) {
+        float speed = hypotf(manual_vx, manual_vy);
+        float lateral = (ay * manual_vx - ax * manual_vy) / speed;
+        /* 進行方向と逆向きの成分だけ拡張する。周期途中で反転する場合は停止までの時間に応じて拡張を縮める。 */
+        float brake_limit = fminf(manual_brake_ratio * accel_limit,
+            accel_limit + (1.0f - 1.0f / manual_brake_ratio) * speed / dt);
+        norm = hypotf(along / speed * (accel_limit / brake_limit), lateral);
+    }
     if (norm > accel_limit) { ax *= accel_limit / norm; ay *= accel_limit / norm; }
     float alpha = clamp((omega - manual_omega) / dt, manual_yaw_accel);
     for (unsigned int i = 0; i < WHEEL_COUNT; ++i) {
