@@ -549,6 +549,7 @@ static const float manual_y[WHEEL_COUNT] = {-0.052f, -0.044f, 0.044f, 0.052f};
 static const float rpm_per_mps = 60.0f * 3.3f / (6.283185307f * 0.009f);
 static const float manual_yaw_accel = 50.26548f;
 static const float manual_force_per_amp = 0.005f * 3.3f / 0.009f;
+static const float manual_floor_friction = 1.4f;
 /* DJIのP36出力軸の速度定数と、C610使用時の24 V無負荷点を同じ電圧定義で使う。 */
 static const float manual_rotor_rpm_per_volt = 32.96f * 36.0f;
 static const float manual_c610_voltage_ratio = 500.0f / (32.96f * 24.0f);
@@ -630,7 +631,7 @@ static bool manual_forces(float ax, float ay, float alpha, const manual_vec_t di
     for (unsigned int i = 0; i < WHEEL_COUNT; ++i) {
         force[i].x = load[i] * (fx / total - moment * (manual_y[i] - cy));
         force[i].y = load[i] * (fy / total + moment * (manual_x[i] - cx));
-        float friction = 0.8f * load[i];
+        float friction = manual_floor_friction * load[i];
         if (force[i].x * force[i].x + force[i].y * force[i].y > friction * friction + 1e-6f) { return false; }
         float longitudinal = force[i].x * directions[i].x + force[i].y * directions[i].y;
         /* 回転と逆向きの力は制動。電圧モデルは駆動側の定常電流に適用する。 */
