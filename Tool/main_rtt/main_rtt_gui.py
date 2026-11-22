@@ -3,8 +3,10 @@
 import argparse
 from functools import partial
 import math
+from pathlib import Path
 from queue import Empty, SimpleQueue
 import subprocess
+import tempfile
 import threading
 import time
 import tkinter as tk
@@ -16,7 +18,7 @@ from .main_rtt_gui_transport import (
     Command, DEFAULT_MANUAL_LIMIT, MANUAL_MODE, MAX_OMEGA, MAX_TRANSLATION, MIN_MANUAL_LIMIT,
     RttClient, Transmission, limit_translation,
 )
-from .stlink import list_probes, open_main_rtt
+from .stlink import ROOT, list_probes, open_main_rtt
 
 
 MODES = ("AI上位制御", "手動上位制御", "上位指令デバッグ", "4輪モーター試験", "ドリブラー試験",
@@ -36,6 +38,8 @@ MANUAL_REASONS = {
     "ANGLE": "許容範囲に舵角候補なし", "MOVING": "開始時に車輪が停止していない",
     "FW_UPDATE": "周辺基板FW更新", "BOARD_RESET": "周辺基板リセット",
 }
+RETRY_DELAYS = (.5, 1.0, 2.0)
+RETRY_SWD_KHZ = (1000, 1000, 400, 400)
 
 
 class Console:
@@ -47,6 +51,9 @@ class Console:
         self.discovery_events = SimpleQueue()
         self.client = None
         self.retiring = None
+        self.retry_due = None
+        self.retry_attempt = 0
+        self.online_since = None
         self.online = False
         self.mode = None
         self.previous_command_mode = 3
@@ -74,6 +81,14 @@ class Console:
         self.manual_frame = tk.StringVar(value="body")
         self.manual_yaw_mode = tk.StringVar(value="角速度")
         self.manual_input = tk.StringVar(value="成分 (vx, vy)")
+        self.log_path = None
+        try:
+            directory = ROOT / "build/hardware"
+            directory.mkdir(parents=True, exist_ok=True)
+            with tempfile.NamedTemporaryFile(dir=directory, prefix="main-rtt-gui-", suffix=".log", delete=False) as file:
+                self.log_path = Path(file.name)
+        except OSError:
+            pass
         root.title("4WS Main RTT")
         root.minsize(790, 630)
         root.geometry("970x765")
@@ -84,6 +99,7 @@ class Console:
         self.updating = False
         self.refresh()
         self.controls()
+        self.write_log(f"GUIログ {self.log_path}" if self.log_path else "GUIログファイルを作成できませんでした")
         root.protocol("WM_DELETE_WINDOW", self.close)
         root.bind("<FocusOut>", self.focus_out, add="+")
         root.after(30, self.poll)
@@ -434,11 +450,11 @@ class Console:
         can_arm = (manual and self.online and self.streaming and manual_available
                    and self.manual_status in ("READY", "ACTIVE"))
         self.arm.configure(state="normal" if can_arm else "disabled")
-        available = not (self.searching or self.retiring or self.client)
+        available = not (self.searching or self.retiring or self.client or self.retry_due is not None)
         self.probe_select.configure(state="readonly" if available and self.probes else "disabled")
         self.search_button.configure(state="normal" if available else "disabled")
-        connect_allowed = self.client or (available and self.probe_text.get() in self.probes)
-        self.connect_button.configure(text="切断" if self.client else "接続",
+        connect_allowed = self.client or self.retry_due is not None or (available and self.probe_text.get() in self.probes)
+        self.connect_button.configure(text="切断" if self.client else "再接続を中止" if self.retry_due is not None else "接続",
                                       state="normal" if connect_allowed else "disabled")
         allowed = self.online and self.mode is not None and 0 <= self.mode <= 9
         operations = OPERATIONS.get(0 if self.mode in (0, 1, 2) else 5 if self.mode == 6 else self.mode, {})
@@ -446,7 +462,7 @@ class Console:
             widget.configure(text=f"{arrow}\n{operations.get(bit, '—')}", state="normal" if allowed else "disabled")
 
     def discover(self):
-        if self.searching or self.client or self.retiring:
+        if self.searching or self.client or self.retiring or self.retry_due is not None:
             return
         self.searching = True
         self.status.set("ST-Linkを検索中")
@@ -477,21 +493,31 @@ class Console:
         self.controls()
 
     def connect(self):
-        if self.retiring or self.searching:
-            return
-        if self.client:
+        if self.client or self.retry_due is not None:
             self.disconnect()
             return
+        if self.retiring or self.searching:
+            return
+        self.retry_attempt = 0
+        self.start_link()
+
+    def start_link(self):
         probe = self.probes.get(self.probe_text.get())
         if probe is None:
             return
         self.once = 0
-        self.client = RttClient(connector=partial(open_main_rtt, probe.serial, openocd=self.openocd))
+        swd_khz = RETRY_SWD_KHZ[self.retry_attempt]
+        self.client = RttClient(connector=partial(open_main_rtt, probe.serial, openocd=self.openocd, swd_khz=swd_khz))
         self.status.set("接続確認中")
+        self.write_log(f"ST-Link {probe.serial} へ接続 · SWD {swd_khz} kHz")
         self.refresh()
         self.controls()
 
     def disconnect(self, error=False):
+        if self.online_since is not None and time.monotonic() - self.online_since >= 5:
+            self.retry_attempt = 0
+        self.online_since = None
+        self.retry_due = None
         if self.client:
             self.client.close()
             self.retiring = self.client
@@ -507,9 +533,21 @@ class Console:
         self.mode_text.set("SW7 —")
         self.input_status.set("入力元 —")
         self.last_sent.set("直近受理 —")
+        if error and self.retry_attempt < len(RETRY_DELAYS):
+            delay = RETRY_DELAYS[self.retry_attempt]
+            self.retry_attempt += 1
+            self.retry_due = time.monotonic() + delay
+            self.status.set(f"再接続待ち {self.retry_attempt}/{len(RETRY_DELAYS)}")
+            self.write_log(f"{delay:g} 秒後にRTT再接続 · 指令送信は停止状態")
         self.controls()
 
     def write_log(self, message):
+        if self.log_path:
+            try:
+                with self.log_path.open("a", encoding="utf-8") as file:
+                    file.write(f"{time.strftime('%Y-%m-%d %H:%M:%S')}  {message}\n")
+            except OSError:
+                self.log_path = None
         self.log.configure(state="normal")
         self.log.insert("end", f"{time.strftime('%H:%M:%S')}  {message}\n")
         if int(self.log.index("end-1c").split(".")[0]) > 300:
@@ -521,6 +559,9 @@ class Console:
         if self.retiring and not self.retiring.thread.is_alive():
             self.retiring = None
             self.controls()
+        if self.retry_due is not None and self.retiring is None and time.monotonic() >= self.retry_due:
+            self.retry_due = None
+            self.start_link()
         try:
             self.update_probes(*self.discovery_events.get_nowait())
         except Empty:
@@ -532,6 +573,7 @@ class Console:
                 break
             if event == "connected":
                 self.online = True
+                self.online_since = time.monotonic()
                 self.status.set("接続中")
                 self.controls()
                 self.write_log("Main RTTの応答を確認")
@@ -577,7 +619,7 @@ class Console:
                 self.write_log("ボタン操作を解除" if data is None else f"OK btn · 0x{data:02X}")
             elif event in ("error", "closed"):
                 self.write_log(data or "RTTを切断")
-                self.disconnect(error=event == "error")
+                self.disconnect(error=True)
         if self.client:
             self.client.gui_keepalive()
         self.root.after(30, self.poll)

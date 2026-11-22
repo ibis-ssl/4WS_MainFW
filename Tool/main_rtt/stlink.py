@@ -95,7 +95,7 @@ def stop_openocd(process):
 
 
 @contextmanager
-def open_main_rtt(serial, closing, openocd=None):
+def open_main_rtt(serial, closing, openocd=None, swd_khz=1000):
     if not SERIAL.fullmatch(serial):
         raise ValueError("ST-Linkのシリアル番号が無効です")
     executable = resolve_tool("openocd", openocd, "OpenOCD/bin/openocd.exe")
@@ -106,7 +106,7 @@ def open_main_rtt(serial, closing, openocd=None):
     log_dir.mkdir(parents=True, exist_ok=True)
     with tempfile.NamedTemporaryFile(dir=log_dir, prefix="main-rtt-openocd-", suffix=".log", delete=False) as log:
         log_path = Path(log.name)
-        args = [executable, "-c", f"set MAIN_STLINK_SERIAL {serial}",
+        args = [executable, "-c", f"set MAIN_STLINK_SERIAL {serial}", "-c", f"set MAIN_RTT_SWD_KHZ {int(swd_khz)}",
                 "-c", f"set MAIN_RTT_PORT {port}", "-f", str(CONFIG)]
         process = subprocess.Popen(args, stdout=log, stderr=subprocess.STDOUT, creationflags=CREATE_NO_WINDOW)
         try:

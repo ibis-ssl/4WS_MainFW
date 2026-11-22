@@ -81,7 +81,9 @@ RTT対応のMain FWを動かし、MainのST-Linkを接続して起動する。GU
 uv run main-rtt-gui
 ```
 
-GUIが選んだST-Link専用にOpenOCDを起動し、一時的なローカルポートを使ってMainのRTT応答を確認する。切断・終了時はGUIが起動したOpenOCDを終了する。ログは `build/hardware/main-rtt-openocd-*.log` に保存される。前節の手動OpenOCDはRTTスクリプト向けで、GUIで接続するときは同じST-Linkをほかのクライアントから解放しておく。
+GUIが選んだST-Link専用にOpenOCDを起動し、一時的なローカルポートを使ってMainのRTT応答を確認する。直接SWDを1 MHzで使い、Mainの送受信チャネル名とバッファーサイズを確認してからTCP接続を受け付ける。OpenOCDは `stlink-dap.cfg` と `dapdirect_swd` を搭載した版を使用する。切断・終了時はGUIが起動したOpenOCDを終了する。前節の手動OpenOCDはRTTスクリプト向けで、GUIで接続するときは同じST-Linkをほかのクライアントから解放しておく。
+
+予期しない切断時は、同じST-Linkに0.5秒、1秒、2秒の間隔で最大3回の再接続を行う。初回の再接続はSWD 1 MHz、続けて失敗した場合は400 kHzを使用する。再接続後の送信は状態照会から開始し、連続送信・ボタン操作・駆動許可には改めて操作が必要。切断理由と再接続履歴は `build/hardware/main-rtt-gui-*.log`、OpenOCD側の詳細は `build/hardware/main-rtt-openocd-*.log` に残る。[RTT接続の検証記録](records/2026-11/main_rtt_link_20261122.md)
 
 - SW7は実機で切り替える。GUIは実機のコードと方向ごとの機能を表示する。方向ボタンをクリックして押下・保持・解放するか、方向パッドにフォーカスして矢印・Enterで操作する。RTTからの試験操作にも既存のモード・帰還・Fault条件を適用する。
 - 上位指令は極座標速度（種別3）と各輪速度・操舵角（種別5）を選択できる。並進速度は0～5 m/s、各輪周速度は±5 m/s。進行方向と目標方位は±360°で入力し、目標方位は共通パケットの±180°範囲へ折り返す。送信停止中はスライダを変更しても指令は送らない。連続送信中は次回送信から値とレートに反映し、直近でMainが受理した指令も表示する。

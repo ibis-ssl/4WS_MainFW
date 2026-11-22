@@ -176,7 +176,8 @@ class RttClient:
             while not self.closing.is_set():
                 now = time.monotonic()
                 if pending and now - pending[0][1] > (.35 if active else 2):
-                    raise TimeoutError("Mainからの応答が途絶しました")
+                    kind, written_at, _ = pending[0]
+                    raise TimeoutError(f"Mainからの応答が途絶しました（{kind}、{now - written_at:.3f} s、未応答{len(pending)}件）")
                 with self.lock:
                     state, gui_at = self.state, self.gui_at
                 manual_live = (bool(state.packet) and state.packet[23] == MANUAL_MODE and

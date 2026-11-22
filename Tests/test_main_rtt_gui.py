@@ -7,10 +7,12 @@ from queue import Empty
 import socketserver
 import struct
 import sys
+import tempfile
 import threading
 import time
+import tkinter as tk
 import unittest
-from unittest.mock import MagicMock, Mock
+from unittest.mock import MagicMock, Mock, patch
 
 sys.path.insert(0, str(Path(__file__).resolve().parents[1] / "Tool"))
 from main_rtt.main_rtt_gui_transport import Command, RttClient, Transmission, limit_translation
@@ -87,6 +89,41 @@ class ProbeTests(unittest.TestCase):
         gui.update_probes(candidates[:1], None)
         gui.probe_text.set.assert_called_with(candidates[0].label)
         gui.connect.assert_called_once_with()
+
+
+class ReconnectTests(unittest.TestCase):
+    def test_reconnect_drops_all_transmit_state(self):
+        try:
+            root = tk.Tk()
+        except tk.TclError as error:
+            self.skipTest(str(error))
+        root.withdraw()
+        self.addCleanup(root.destroy)
+        original, reconnect = Mock(), Mock()
+        original.thread.is_alive.return_value = False
+        reconnect.events.get_nowait.side_effect = Empty
+        probe = Probe("1234ABCD")
+        with (tempfile.TemporaryDirectory() as directory,
+              patch("main_rtt.main_rtt_gui.ROOT", Path(directory)),
+              patch("main_rtt.main_rtt_gui.RttClient", side_effect=(original, reconnect))):
+            gui = Console(root)
+            gui.probes = {probe.label: probe}
+            gui.probe_text.set(probe.label)
+            gui.connect()
+            gui.command_mode.set("6 · 機体の手動操作")
+            gui.change_mode()
+            gui.streaming = gui.buttons_active = True
+            gui.manual_enable.set(True)
+            gui.once = 7
+            gui.disconnect(error=True)
+            self.assertIsNotNone(gui.retry_due)
+            gui.retry_due = 0.0
+            gui.poll()
+            self.assertIs(gui.client, reconnect)
+            state = reconnect.update.call_args.args[0]
+            self.assertFalse(state.streaming or state.buttons or state.once)
+            self.assertEqual(state.packet[22] & 8, 8)
+            self.assertFalse(gui.manual_enable.get())
 
 
 class FakeMain(socketserver.StreamRequestHandler):
