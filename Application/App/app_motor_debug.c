@@ -551,6 +551,8 @@ static const float manual_cg_height_m = 0.030f;
 static const float rpm_per_mps = 60.0f * 3.3f / (6.283185307f * 0.009f);
 static const float manual_yaw_accel = 50.26548f;
 static const float manual_force_per_amp = 0.005f * 3.3f / 0.009f;
+static const float manual_torque_efficiency = 0.8f;
+static const float manual_traction_efficiency = 0.8f;
 static const float manual_floor_friction = 2.0f;
 static const float manual_brake_ratio = 1.2f;
 /* DJIのP36出力軸の速度定数と、C610使用時の24 V無負荷点を同じ電圧定義で使う。 */
@@ -559,6 +561,13 @@ static const float manual_c610_voltage_ratio = 500.0f / (32.96f * 24.0f);
 static const float manual_winding_resistance = 0.461f;
 
 typedef struct { float x, y; } manual_vec_t;
+
+static float manual_wheel_force_per_amp(bool braking)
+{
+    /* 駆動力の暫定推定。滑り損失は接地力に適用し、車輪速度の換算には使わない。 */
+    return braking ? manual_force_per_amp :
+        manual_force_per_amp * manual_torque_efficiency * manual_traction_efficiency;
+}
 
 static manual_vec_t manual_wheel_velocity(float vx, float vy, float omega, unsigned int i)
 {
@@ -638,9 +647,10 @@ static bool manual_forces(float ax, float ay, float alpha, const manual_vec_t di
         float friction = manual_floor_friction * load[i];
         if (force[i].x * force[i].x + force[i].y * force[i].y > friction * friction + 1e-6f) { return false; }
         float longitudinal = force[i].x * directions[i].x + force[i].y * directions[i].y;
-        /* 回転と逆向きの力は制動。電圧モデルは駆動側の定常電流に適用する。 */
-        float current = wheels[i].feedback.rpm * longitudinal < 0.0f ? manual_current_limit : motoring_current[i];
-        float capacity = current * manual_force_per_amp;
+        /* 回転と逆向きの力は制動。電圧モデルと損失の暫定推定は駆動側に適用する。 */
+        bool braking = wheels[i].feedback.rpm * longitudinal < 0.0f;
+        float current = braking ? manual_current_limit : motoring_current[i];
+        float capacity = current * manual_wheel_force_per_amp(braking);
         if (fabsf(longitudinal) > capacity + 1e-5f) { return false; }
     }
     return true;
@@ -764,7 +774,8 @@ static bool manual_targets(const upper_input_t *input, float dt, float battery_v
         wheels[i].manual_rpm = sign * speed * rpm_per_mps * alignment;
         if (!input->manual_no_ff) {
             float longitudinal = force[i].x * headings[i].x + force[i].y * headings[i].y;
-            wheels[i].manual_ff = clamp(longitudinal * alignment / manual_force_per_amp, manual_current_limit);
+            bool braking = wheels[i].feedback.rpm * longitudinal < 0.0f;
+            wheels[i].manual_ff = clamp(longitudinal * alignment / manual_wheel_force_per_amp(braking), manual_current_limit);
             if (fabsf(wheels[i].manual_ff) > fabsf(wheels[i].manual_peak_ff)) {
                 wheels[i].manual_peak_ff = wheels[i].manual_ff;
             }

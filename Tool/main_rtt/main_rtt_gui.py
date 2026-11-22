@@ -43,6 +43,7 @@ MANUAL_REASONS = {
 RETRY_DELAYS = (.5, 1.0, 2.0)
 RETRY_SWD_KHZ = (1000, 1000, 400, 400)
 MANUAL_LABEL = "6 · 機体の手動操作"
+DEFAULT_DUALSENSE_SPEED = 3.0
 
 
 class Console:
@@ -92,6 +93,10 @@ class Console:
         self.gamepad_sticks = tk.StringVar(value="左 —\n右 —")
         self.gamepad_buttons = tk.StringVar(value="R1 —   L1 —   × —   △ —   Options —")
         self.gamepad_active = False
+        self.manual_speed_settings = {
+            False: (DEFAULT_MANUAL_LIMIT, DEFAULT_MANUAL_LIMIT),
+            True: (DEFAULT_DUALSENSE_SPEED, DEFAULT_DUALSENSE_SPEED),
+        }
         self.gamepad_control = PadControl()
         self.gamepad_intent = Intent()
         self.gamepad_last_poll = None
@@ -332,6 +337,8 @@ class Console:
             self.controls()
 
     def switch_gamepad(self, connected):
+        speed_fields = ("manual_limit", "pad_max")
+        self.manual_speed_settings[self.gamepad_active] = tuple(self.read(key) for key in speed_fields)
         self.gamepad_active = connected
         reason = "DualSense接続 · 操作入力の切替" if connected else "DualSense切断 · 操作入力の切替"
         if self.previous_command_mode == MANUAL_MODE:
@@ -341,6 +348,11 @@ class Console:
                 self.set_stream(False, reason)
             else:
                 self.clear_manual_permission(reason)
+        self.updating = True
+        for key, value in zip(speed_fields, self.manual_speed_settings[connected]):
+            self.sliders[key][0].set(value)
+        self.updating = False
+        if self.previous_command_mode == MANUAL_MODE:
             self.manual_zero()
         self.write_log(reason)
         self.controls()
@@ -461,10 +473,10 @@ class Console:
         if mode == MANUAL_MODE:
             gamepad = self.gamepad_active
             limit = self.read("manual_limit")
-            vx, vy = ((self.gamepad_intent.vx * limit, self.gamepad_intent.vy * limit)
+            pad_speed = min(self.read("pad_max"), limit)
+            vx, vy = ((self.gamepad_intent.vx * pad_speed, self.gamepad_intent.vy * pad_speed)
                       if gamepad else self.manual_velocity())
             vx, vy = limit_translation(vx, vy, limit)
-            pad_speed = min(self.read("pad_max"), limit)
             if self.velocity_pad.max_speed != pad_speed:
                 self.velocity_pad.set_max_speed(pad_speed)
             self.velocity_pad.set_velocity(vx, vy)
