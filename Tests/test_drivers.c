@@ -1107,8 +1107,8 @@ static void test_rtt_manual(void)
     assert(strcmp(app_motor_manual_status(), "ACTIVE") == 0);
     motor_debug_status_t straight = app_motor_debug_snapshot(mock_tick);
     assert(straight.axes[0].drive_target_rpm >= 35 && straight.axes[0].drive_target_rpm <= 70);
-    assert(abs(straight.axes[0].drive_ff_ma - 878) < 5);
-    assert(abs(straight.axes[1].drive_ff_ma - 1849) < 5);
+    assert(abs(straight.axes[0].drive_ff_ma - 1029) < 5);
+    assert(abs(straight.axes[1].drive_ff_ma - 1698) < 5);
     assert(straight.axes[0].drive_ff_ma == straight.axes[3].drive_ff_ma);
     assert(straight.axes[1].drive_ff_ma == straight.axes[2].drive_ff_ma);
     motor_ticks(35, 4095, true, 3);
@@ -1197,13 +1197,13 @@ static void test_rtt_manual_voltage(void)
     rtt_manual_command(0, 0, 0, 0, true);
     rtt_manual_command(1000, 0, 0, 0, false);
 
-    /* 16000 rpmでも24 Vでは5 m/s²に必要な後輪の約1.85 Aを供給できる。 */
+    /* 16000 rpmでも24 Vでは5 m/s²に必要な後輪の約1.70 Aを供給できる。 */
     mock_all_rpm = 16000U;
     motor_ticks(24, 4095, true, 3);
     assert(strcmp(app_motor_manual_status(), "ACTIVE") == 0);
     motor_debug_status_t status = app_motor_debug_snapshot(mock_tick);
     assert(status.axes[1].drive_rpm == 16000);
-    assert(abs(status.axes[1].drive_ff_ma - 1849) < 5);
+    assert(abs(status.axes[1].drive_ff_ma - 1698) < 5);
 
     /* 回転数が同じでも22.2 Vでは電圧余裕が約1.19 Aになり、参照加速度とFFが下がる。 */
     mock_battery_voltage = 22.2f;

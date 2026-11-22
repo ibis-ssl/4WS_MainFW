@@ -546,6 +546,8 @@ static bool send_steering(uint32_t now)
 /* G0～G3の接地点、前を+x、左を+y。機体の反時計回りとステアCANの時計回りを変換する。 */
 static const float manual_x[WHEEL_COUNT] = {0.042f, -0.050f, -0.050f, 0.042f};
 static const float manual_y[WHEEL_COUNT] = {-0.052f, -0.044f, 0.044f, 0.052f};
+static const float manual_mass_kg = 2.0f;
+static const float manual_cg_height_m = 0.030f;
 static const float rpm_per_mps = 60.0f * 3.3f / (6.283185307f * 0.009f);
 static const float manual_yaw_accel = 50.26548f;
 static const float manual_force_per_amp = 0.005f * 3.3f / 0.009f;
@@ -575,7 +577,8 @@ static float manual_speed_scale(float vx, float vy, float omega, float limit)
 
 static bool manual_loads(float ax, float ay, float normal[WHEEL_COUNT])
 {
-    const float weight = 2.0f * 9.80665f;
+    const float weight = manual_mass_kg * 9.80665f;
+    const float load_transfer = manual_mass_kg * manual_cg_height_m;
     unsigned int mask = ALL_WHEEL_MASK;
     /* 支持点ごとの荷重の総和と前後・左右モーメントを一致させる最小ノルム解。 */
     for (unsigned int count = WHEEL_COUNT; count >= 3U; --count) {
@@ -592,7 +595,7 @@ static bool manual_loads(float ax, float ay, float normal[WHEEL_COUNT])
             float x = manual_x[i] - cx, y = manual_y[i] - cy;
             xx += x * x; xy += x * y; yy += y * y;
         }
-        float mx = -0.08f * ax - weight * cx, my = -0.08f * ay - weight * cy;
+        float mx = -load_transfer * ax - weight * cx, my = -load_transfer * ay - weight * cy;
         float determinant = xx * yy - xy * xy;
         float a = (mx * yy - my * xy) / determinant, b = (my * xx - mx * xy) / determinant;
         float minimum = -1e-5f;
@@ -627,7 +630,7 @@ static bool manual_forces(float ax, float ay, float alpha, const manual_vec_t di
     }
     if (spread < 1e-8f) { return false; }
     /* 荷重を重みにした最小二乗配分。荷重重心まわりに合力とヨーモーメントを分ける。 */
-    float fx = 2.0f * ax, fy = 2.0f * ay;
+    float fx = manual_mass_kg * ax, fy = manual_mass_kg * ay;
     float moment = (0.0081f * alpha - (cx * fy - cy * fx)) / spread;
     for (unsigned int i = 0; i < WHEEL_COUNT; ++i) {
         force[i].x = load[i] * (fx / total - moment * (manual_y[i] - cy));
