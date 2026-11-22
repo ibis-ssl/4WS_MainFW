@@ -7,7 +7,8 @@
 
 typedef enum { UPPER_NONE, UPPER_CM4, UPPER_RTT } upper_source_t;
 enum { UPPER_PACKET_SIZE = 64, UPPER_RTT_MANUAL = 6,
-       UPPER_MANUAL_DEFAULT_MM_S = 100, UPPER_MANUAL_MIN_MM_S = 10, UPPER_MANUAL_MAX_MM_S = 5000 };
+       UPPER_MANUAL_DEFAULT_MM_S = 100, UPPER_MANUAL_MIN_MM_S = 10, UPPER_MANUAL_MAX_MM_S = 5000,
+       UPPER_MANUAL_DEFAULT_MM_S2 = 5000, UPPER_MANUAL_MIN_MM_S2 = 100, UPPER_MANUAL_MAX_MM_S2 = 10000 };
 typedef struct {
     uint32_t accepted, rejected, age_ms;
     unsigned int hz;
@@ -22,8 +23,8 @@ typedef struct {
     int32_t speed_mm_s, heading_mrad;
     int32_t wheel_mm_s[4], steer_mrad[4];
     int32_t manual_vx_mm_s, manual_vy_mm_s, manual_omega_mrad_s;
-    uint16_t manual_limit_mm_s;
-    bool manual_world, manual_heading;
+    uint16_t manual_limit_mm_s, manual_accel_mm_s2;
+    bool manual_world, manual_heading, manual_no_ff;
 } upper_input_t;
 
 void app_upper_input_init(void);

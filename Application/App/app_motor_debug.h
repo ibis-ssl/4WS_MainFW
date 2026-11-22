@@ -31,7 +31,7 @@ int app_motor_manual_yaw_mrad(void);
 typedef struct {
     uint32_t drive_age_ms, steer_age_ms, cal_age_ms;
     uint32_t drive_interval_ms, steer_interval_ms;
-    int16_t drive_rpm, drive_raw_current, drive_command_ma, drive_target_rpm;
+    int16_t drive_rpm, drive_raw_current, drive_command_ma, drive_target_rpm, drive_ff_ma;
     int16_t steer_angle_mrad, steer_target_mrad;
     int16_t steer_initial_mrad, steer_lower_mrad, steer_upper_mrad;
     uint16_t steer_current_ma;

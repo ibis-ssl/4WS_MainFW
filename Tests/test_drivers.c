@@ -1044,6 +1044,8 @@ static void test_upper_oled(void)
 }
 
 static uint16_t manual_limit_mm_s;
+static uint16_t manual_accel_mm_s2;
+static bool manual_ff_disabled;
 
 static void rtt_manual_command(int vx, int vy, int omega, uint8_t options, bool stop)
 {
@@ -1052,6 +1054,9 @@ static void rtt_manual_command(int vx, int vy, int omega, uint8_t options, bool 
     const int fields[] = {vx, vy, omega};
     data[38] = (uint8_t)(manual_limit_mm_s >> 8U);
     data[39] = (uint8_t)manual_limit_mm_s;
+    data[40] = (uint8_t)(manual_accel_mm_s2 >> 8U);
+    data[41] = (uint8_t)manual_accel_mm_s2;
+    data[42] = manual_ff_disabled ? 1U : 0U;
     for (unsigned int i = 0; i < 3U; ++i) {
         unsigned int value = (unsigned int)(fields[i] + 32767);
         data[24U + 2U * i] = (uint8_t)(value >> 8U);
@@ -1084,27 +1089,43 @@ static void test_rtt_manual(void)
 
     rtt_manual_command(0, 0, 0, 0, true);
     assert(app_upper_input_read(mock_tick).manual_limit_mm_s == 100U);
+    assert(app_upper_input_read(mock_tick).manual_accel_mm_s2 == 5000U);
     assert(strcmp(app_motor_manual_status(), "READY") == 0);
     rtt_manual_command(300, 0, 0, 0, false);
-    motor_ticks(35, 4095, true, 3);
+    motor_ticks(2, 4095, true, 3);
     assert(strcmp(app_motor_manual_status(), "ACTIVE") == 0);
-    assert_all_drive(1);
+    motor_debug_status_t straight = app_motor_debug_snapshot(mock_tick);
+    assert(straight.axes[0].drive_target_rpm >= 35 && straight.axes[0].drive_target_rpm <= 70);
+    assert(abs(straight.axes[0].drive_ff_ma - 878) < 5);
+    assert(abs(straight.axes[1].drive_ff_ma - 1849) < 5);
+    assert(straight.axes[0].drive_ff_ma == straight.axes[3].drive_ff_ma);
+    assert(straight.axes[1].drive_ff_ma == straight.axes[2].drive_ff_ma);
+    motor_ticks(35, 4095, true, 3);
+    straight = app_motor_debug_snapshot(mock_tick);
+    for (unsigned int i = 0; i < 4U; ++i) { assert(straight.axes[i].drive_command_ma == 5000); }
     assert(angle_mrad(0, 0) == 0 && angle_mrad(1, 1) == 0);
     rtt_manual_command(300, 0, 500, 0, false);
+    motor_ticks(60, 4095, true, 3);
     assert(angle_mrad(0, 0) == 165 && angle_mrad(0, 1) == -202);
     rtt_manual_command(300, 30, 0, 3, false);
     upper_input_t upper = app_upper_input_read(mock_tick);
     assert(upper.manual_world && upper.manual_heading && upper.manual_vy_mm_s == 30);
+    motor_ticks(50, 4095, true, 3);
     assert(angle_mrad(0, 0) == 100 && angle_mrad(1, 1) == 100);
-    motor_ticks(85, 4095, true, 3);
     assert(app_motor_debug_snapshot(mock_tick).axes[0].drive_target_rpm > 35);
     manual_limit_mm_s = 10U;
-    rtt_manual_command(300, 0, 50, 0, false);
+    manual_accel_mm_s2 = 300U;
+    manual_ff_disabled = true;
+    rtt_manual_command(300, 0, 0, 0, false);
     motor_debug_status_t limited = app_motor_debug_snapshot(mock_tick);
+    assert(app_upper_input_read(mock_tick).manual_accel_mm_s2 == 300U);
     for (unsigned int i = 0; i < 4U; ++i) {
         assert(limited.axes[i].drive_target_rpm > 0 && limited.axes[i].drive_target_rpm <= 35);
+        assert(limited.axes[i].drive_ff_ma == 0);
     }
     manual_limit_mm_s = 0;
+    manual_accel_mm_s2 = 0;
+    manual_ff_disabled = false;
 
     motor_ticks(101, 4095, true, 3);
     assert(strcmp(app_motor_manual_reason(), "RTT") == 0);

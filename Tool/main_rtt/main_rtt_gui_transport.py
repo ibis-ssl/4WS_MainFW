@@ -15,6 +15,9 @@ MAX_TRANSLATION = 5.0
 DEFAULT_MANUAL_LIMIT = .10
 MIN_MANUAL_LIMIT = .01
 MAX_OMEGA = 10.0
+DEFAULT_MANUAL_ACCEL = 5.0
+MIN_MANUAL_ACCEL = .1
+MAX_MANUAL_ACCEL = 10.0
 MANUAL_GUI_TIMEOUT = .15
 
 
@@ -47,6 +50,8 @@ class Command:
     world: bool = False
     use_heading: bool = False
     manual_limit: float = DEFAULT_MANUAL_LIMIT
+    manual_accel: float = DEFAULT_MANUAL_ACCEL
+    manual_ff: bool = True
 
     def packet(self):
         data = bytearray(64)
@@ -92,12 +97,16 @@ class Command:
                 raise ValueError("手動指令の並進・旋回または補機出力が範囲外です")
             if not MIN_MANUAL_LIMIT <= self.manual_limit <= MAX_TRANSLATION:
                 raise ValueError("手動操作の速度上限は0.01～5.00 m/sです")
+            if not MIN_MANUAL_ACCEL <= self.manual_accel <= MAX_MANUAL_ACCEL:
+                raise ValueError("手動操作の加速度上限は0.1～10.0 m/s²です")
             vx, vy = round(self.vx * 1000), round(self.vy * 1000)
             if vx * vx + vy * vy > 25_000_000:
                 vx, vy = math.trunc(self.vx * 1000), math.trunc(self.vy * 1000)
             struct.pack_into(">3H", data, 24, vx + 32767, vy + 32767, round(self.omega * 1000) + 32767)
             data[30] = int(self.world) | (2 if self.use_heading else 0)
             struct.pack_into(">H", data, 38, round(self.manual_limit * 1000))
+            struct.pack_into(">H", data, 40, round(self.manual_accel * 1000))
+            data[42] = int(not self.manual_ff)
         else:
             raise ValueError("コマンド種別が未対応です")
         return bytes(data)

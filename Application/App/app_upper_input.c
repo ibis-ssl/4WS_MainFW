@@ -37,9 +37,12 @@ static bool rtt_speed_allowed(const uint8_t *data)
         int32_t vy = (int32_t)be16(data + 26) - 32767;
         int32_t omega = (int32_t)be16(data + 28) - 32767;
         uint16_t limit = be16(data + 38);
+        uint16_t accel = be16(data + 40);
         return vx >= -5000 && vx <= 5000 && vy >= -5000 && vy <= 5000 &&
             vx * vx + vy * vy <= 25000000 && omega >= -10000 && omega <= 10000 &&
             (limit == 0U || (limit >= UPPER_MANUAL_MIN_MM_S && limit <= UPPER_MANUAL_MAX_MM_S)) &&
+            (accel == 0U || (accel >= UPPER_MANUAL_MIN_MM_S2 && accel <= UPPER_MANUAL_MAX_MM_S2)) &&
+            (data[42] & 0xFEU) == 0U &&
             (data[30] & 0xFCU) == 0U && data[10] == 0U && data[11] == 0U &&
             be16(data + 8) != UINT16_MAX;
     }
@@ -124,6 +127,9 @@ upper_input_t app_upper_input_read(uint32_t now)
         out.manual_omega_mrad_s = (int32_t)be16(data + 28) - 32767;
         out.manual_limit_mm_s = be16(data + 38);
         if (out.manual_limit_mm_s == 0U) { out.manual_limit_mm_s = UPPER_MANUAL_DEFAULT_MM_S; }
+        out.manual_accel_mm_s2 = be16(data + 40);
+        if (out.manual_accel_mm_s2 == 0U) { out.manual_accel_mm_s2 = UPPER_MANUAL_DEFAULT_MM_S2; }
+        out.manual_no_ff = (data[42] & 1U) != 0U;
         out.manual_world = (data[30] & 1U) != 0U;
         out.manual_heading = (data[30] & 2U) != 0U;
         out.drive = out.manual_vx_mm_s != 0 || out.manual_vy_mm_s != 0 ||

@@ -15,7 +15,8 @@ from tkinter import ttk
 from ui_shared.velocity_pad import VelocityPad
 
 from .main_rtt_gui_transport import (
-    Command, DEFAULT_MANUAL_LIMIT, MANUAL_MODE, MAX_OMEGA, MAX_TRANSLATION, MIN_MANUAL_LIMIT,
+    Command, DEFAULT_MANUAL_ACCEL, DEFAULT_MANUAL_LIMIT, MANUAL_MODE, MAX_MANUAL_ACCEL,
+    MAX_OMEGA, MAX_TRANSLATION, MIN_MANUAL_ACCEL, MIN_MANUAL_LIMIT,
     RttClient, Transmission, limit_translation,
 )
 from .stlink import ROOT, list_probes, open_main_rtt
@@ -80,6 +81,7 @@ class Console:
         self.stop_bit = tk.BooleanVar(value=True)
         self.details = tk.BooleanVar(value=False)
         self.manual_enable = tk.BooleanVar(value=False)
+        self.manual_ff = tk.BooleanVar(value=True)
         self.manual_frame = tk.StringVar(value="body")
         self.manual_yaw_mode = tk.StringVar(value="角速度")
         self.manual_input = tk.StringVar(value="成分 (vx, vy)")
@@ -249,9 +251,13 @@ class Console:
         ttk.Button(self.manual, text="ゼロ指令", command=self.manual_zero).grid(row=6, column=1, sticky="e", padx=4)
         cap = ttk.Frame(self.manual)
         cap.grid(row=7, column=0, columnspan=2, sticky="ew")
-        cap.columnconfigure(0, weight=1)
+        cap.columnconfigure((0, 1), weight=1)
         self.slider(cap, "manual_limit", "速度上限（並進・各輪）", MIN_MANUAL_LIMIT, MAX_TRANSLATION, .01,
                     DEFAULT_MANUAL_LIMIT, "m/s", 0, 0)
+        self.slider(cap, "manual_accel", "機体加速度上限", MIN_MANUAL_ACCEL, MAX_MANUAL_ACCEL, .1,
+                    DEFAULT_MANUAL_ACCEL, "m/s²", 0, 1)
+        ttk.Checkbutton(cap, text="荷重移動FF", variable=self.manual_ff, command=self.refresh).grid(
+            row=1, column=0, sticky="w", padx=4)
 
     def slider(self, parent, key, title, low, high, step, default, unit, row, col):
         frame = ttk.Frame(parent, padding=(4, 4))
@@ -358,9 +364,11 @@ class Console:
             heading = self.manual_yaw_mode.get() == "姿勢角"
             command = Command(mode=mode, vx=vx, vy=vy, heading=self.read("manual_heading"),
                               omega=0 if heading else self.read("omega"), world=self.manual_frame.get() == "world",
-                              use_heading=heading, vision=False, stop=not self.manual_enable.get(), manual_limit=limit)
+                              use_heading=heading, vision=False, stop=not self.manual_enable.get(), manual_limit=limit,
+                              manual_accel=self.read("manual_accel"), manual_ff=self.manual_ff.get())
             yaw = f"HEAD {command.heading:+.1f}°" if heading else f"ω {command.omega:+.3f} rad/s"
-            target = f"{self.manual_frame.get()}  vx {vx:+.3f}  vy {vy:+.3f} m/s  {yaw}  上限 {limit:.2f} m/s"
+            target = (f"{self.manual_frame.get()}  vx {vx:+.3f}  vy {vy:+.3f} m/s  {yaw}  上限 {limit:.2f} m/s"
+                      f"  A {command.manual_accel:.1f} m/s²  FF {int(command.manual_ff)}")
         else:
             command = Command(mode=mode, speed=self.read("speed"), direction=self.read("direction"), heading=self.read("heading"),
                 wheels=tuple((self.read(f"v{i}"), self.read(f"a{i}")) for i in range(4)), vision=self.vision.get(),
@@ -614,7 +622,7 @@ class Console:
                 info, count = data
                 self.calibration_state = info.get("cal")
                 self.manual_status = info.get("manual")
-                self.manual_limit_supported = "limit" in info
+                self.manual_limit_supported = "limit" in info and "accel" in info
                 self.manual_yaw = math.degrees(int(info.get("yaw", "0")) * .001)
                 reason = MANUAL_REASONS.get(info.get("reason"))
                 if self.manual_enable.get() and (self.manual_status not in ("READY", "ACTIVE") or not self.manual_limit_supported):
@@ -624,7 +632,7 @@ class Console:
                 if self.previous_command_mode == MANUAL_MODE:
                     state = {"WAIT": "待機", "READY": "駆動許可待ち", "ACTIVE": "駆動中"}.get(self.manual_status, "FW未対応")
                     if not self.manual_limit_supported:
-                        state = "速度上限対応FWが必要"
+                        state = "速度・加速度上限対応FWが必要"
                     elif self.manual_status == "WAIT" and reason:
                         state = f"{state}（{reason}）"
                     suffix = f" · 手動 {state} · 姿勢 {self.manual_yaw:+.1f}°"

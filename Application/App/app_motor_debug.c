@@ -35,7 +35,7 @@ typedef struct {
     float filtered_rpm;
     float integral;
     float prev_rpm, prev_derivative;
-    float manual_rpm;
+    float manual_rpm, manual_ff, manual_peak_ff;
     bool derivative_ready;
     int16_t command_ma;
 } wheel_t;
@@ -64,6 +64,7 @@ static bool raw_mode, mode_active, neutral_seen;
 static bool fault, fault_handled, interrupted, rtt_motion, remote_button_motion;
 static bool manual_armed, manual_active;
 static float manual_yaw;
+static float manual_vx, manual_vy, manual_omega;
 static const char *manual_reason = "NONE";
 static uint8_t init_waiting, init_observed;
 static uint8_t stop_repeats[BOARD_CAN_COUNT];
@@ -79,6 +80,7 @@ typedef struct {
 #define DRIVE_BASE {0.00105f, 0.002f, 0.13f, 0.0000273f, 300.0f, 0.5f}
 /* SCUTのM2006例の指令カウントをAへ換算する。ランプと電流上限はMain側の試験条件。 */
 static const drive_tuning_t drive_default = {.kp = 0.030f, .ki = 0.00030f, .ramp = 300.0f, .current_limit = 0.5f};
+static const float manual_current_limit = 5.0f;
 /* 旧PI＋FFの比較条件は同じ番号で再現する。 */
 static const drive_tuning_t bench_profiles[] = {
     DRIVE_BASE,
@@ -322,7 +324,7 @@ static void begin_stop(uint32_t now)
     rtt_motion = false;
     remote_button_motion = false;
     manual_armed = manual_active = false;
-    for (unsigned int i = 0; i < WHEEL_COUNT; ++i) { wheels[i].command_ma = 0; }
+    for (unsigned int i = 0; i < WHEEL_COUNT; ++i) { wheels[i].command_ma = 0; wheels[i].manual_ff = 0.0f; }
     last_stop = now - STOP_PERIOD_MS;
     for (unsigned int bus = 0; bus < BOARD_CAN_COUNT; ++bus) {
         board_can_cancel_immediate((board_can_bus_t)bus);
@@ -393,6 +395,8 @@ static void begin_motion(motor_debug_state_t action, user_switch_t key, uint32_t
     for (unsigned int i = 0; i < WHEEL_COUNT; ++i) {
         wheels[i].integral = 0.0f;
         wheels[i].manual_rpm = 0.0f;
+        wheels[i].manual_ff = 0.0f;
+        wheels[i].manual_peak_ff = 0.0f;
         wheels[i].derivative_ready = false;
         wheels[i].prev_derivative = 0.0f;
         if (!steering[i / 2U].calibration[i % 2U].initialized) {
@@ -430,9 +434,10 @@ static int16_t scut_drive_current(wheel_t *wheel, float target_rpm, float dt, dr
     }
     float proportional = drive_default.kp * error;
     float candidate = wheel->integral + drive_default.ki * error * dt;
-    /* SCUTの条件積分はP＋Iで判定し、測定値から求めたDはその後に加える。 */
-    float predicted = proportional + candidate;
-    float limit = drive_default.current_limit;
+    /* 荷重FFを含む出力で積分飽和を判定する。測定値微分はその後に加える。 */
+    float ff = manual_active ? wheel->manual_ff : 0.0f;
+    float predicted = proportional + candidate + ff;
+    float limit = manual_active ? manual_current_limit : drive_default.current_limit;
     if ((predicted <= limit || error < 0.0f) && (predicted >= -limit || error > 0.0f)) {
         wheel->integral = candidate;
     }
@@ -446,8 +451,8 @@ static int16_t scut_drive_current(wheel_t *wheel, float target_rpm, float dt, dr
     wheel->derivative_ready = true;
     wheel->prev_rpm = measured;
     wheel->prev_derivative = derivative;
-    if (terms != NULL) { *terms = (drive_terms_t){.p = proportional, .i = wheel->integral, .d = derivative}; }
-    return (int16_t)(clamp(proportional + wheel->integral + derivative, limit) * 1000.0f);
+    if (terms != NULL) { *terms = (drive_terms_t){.p = proportional, .i = wheel->integral, .ff = ff, .d = derivative}; }
+    return (int16_t)(clamp(proportional + wheel->integral + derivative + ff, limit) * 1000.0f);
 }
 
 static void bench_log(uint32_t now, bool driving, drive_terms_t terms)
@@ -542,20 +547,112 @@ static bool send_steering(uint32_t now)
 static const float manual_x[WHEEL_COUNT] = {0.042f, -0.050f, -0.050f, 0.042f};
 static const float manual_y[WHEEL_COUNT] = {-0.052f, -0.044f, 0.044f, 0.052f};
 static const float rpm_per_mps = 60.0f * 3.3f / (6.283185307f * 0.009f);
+static const float manual_yaw_accel = 50.26548f;
+static const float manual_force_per_amp = 0.005f * 3.3f / 0.009f;
+
+typedef struct { float x, y; } manual_vec_t;
+
+static manual_vec_t manual_wheel_velocity(float vx, float vy, float omega, unsigned int i)
+{
+    return (manual_vec_t){vx - omega * manual_y[i], vy + omega * manual_x[i]};
+}
+
+static float manual_speed_scale(float vx, float vy, float omega, float limit)
+{
+    float peak = limit;
+    for (unsigned int i = 0; i < WHEEL_COUNT; ++i) {
+        manual_vec_t velocity = manual_wheel_velocity(vx, vy, omega, i);
+        peak = fmaxf(peak, hypotf(velocity.x, velocity.y));
+    }
+    return limit / peak;
+}
+
+static bool manual_loads(float ax, float ay, float normal[WHEEL_COUNT])
+{
+    const float weight = 2.0f * 9.80665f;
+    unsigned int mask = ALL_WHEEL_MASK;
+    /* 支持点ごとの荷重の総和と前後・左右モーメントを一致させる最小ノルム解。 */
+    for (unsigned int count = WHEEL_COUNT; count >= 3U; --count) {
+        float cx = 0.0f, cy = 0.0f;
+        for (unsigned int i = 0; i < WHEEL_COUNT; ++i) {
+            if ((mask & (1U << i)) == 0U) { continue; }
+            cx += manual_x[i]; cy += manual_y[i];
+        }
+        cx /= (float)count;
+        cy /= (float)count;
+        float xx = 0.0f, xy = 0.0f, yy = 0.0f;
+        for (unsigned int i = 0; i < WHEEL_COUNT; ++i) {
+            if ((mask & (1U << i)) == 0U) { continue; }
+            float x = manual_x[i] - cx, y = manual_y[i] - cy;
+            xx += x * x; xy += x * y; yy += y * y;
+        }
+        float mx = -0.08f * ax - weight * cx, my = -0.08f * ay - weight * cy;
+        float determinant = xx * yy - xy * xy;
+        float a = (mx * yy - my * xy) / determinant, b = (my * xx - mx * xy) / determinant;
+        float minimum = -1e-5f;
+        unsigned int lowest = WHEEL_COUNT;
+        for (unsigned int i = 0; i < WHEEL_COUNT; ++i) {
+            normal[i] = 0.0f;
+            if ((mask & (1U << i)) == 0U) { continue; }
+            float value = weight / (float)count + a * (manual_x[i] - cx) + b * (manual_y[i] - cy);
+            normal[i] = fmaxf(0.0f, value);
+            if (value < minimum) { minimum = value; lowest = i; }
+        }
+        if (lowest == WHEEL_COUNT) { return true; }
+        mask &= ~(1U << lowest);
+    }
+    return false;
+}
+
+static bool manual_forces(float ax, float ay, float alpha, const manual_vec_t directions[WHEEL_COUNT],
+                          manual_vec_t force[WHEEL_COUNT])
+{
+    float load[WHEEL_COUNT];
+    if (!manual_loads(ax, ay, load)) { return false; }
+    float total = 0.0f, cx = 0.0f, cy = 0.0f;
+    for (unsigned int i = 0; i < WHEEL_COUNT; ++i) {
+        total += load[i]; cx += load[i] * manual_x[i]; cy += load[i] * manual_y[i];
+    }
+    cx /= total; cy /= total;
+    float spread = 0.0f;
+    for (unsigned int i = 0; i < WHEEL_COUNT; ++i) {
+        float x = manual_x[i] - cx, y = manual_y[i] - cy;
+        spread += load[i] * (x * x + y * y);
+    }
+    if (spread < 1e-8f) { return false; }
+    /* 荷重を重みにした最小二乗配分。荷重重心まわりに合力とヨーモーメントを分ける。 */
+    float fx = 2.0f * ax, fy = 2.0f * ay;
+    float moment = (0.0081f * alpha - (cx * fy - cy * fx)) / spread;
+    for (unsigned int i = 0; i < WHEEL_COUNT; ++i) {
+        force[i].x = load[i] * (fx / total - moment * (manual_y[i] - cy));
+        force[i].y = load[i] * (fy / total + moment * (manual_x[i] - cx));
+        float friction = 0.8f * load[i];
+        if (force[i].x * force[i].x + force[i].y * force[i].y > friction * friction + 1e-6f) { return false; }
+        float longitudinal = force[i].x * directions[i].x + force[i].y * directions[i].y;
+        float rpm = wheels[i].feedback.rpm;
+        float capacity = manual_current_limit * manual_force_per_amp;
+        if (rpm * longitudinal > 0.0f) { capacity *= fmaxf(0.0f, 1.0f - fabsf(rpm) / 16650.0f); }
+        if (fabsf(longitudinal) > capacity + 1e-5f) { return false; }
+    }
+    return true;
+}
 
 static bool manual_targets(const upper_input_t *input, float dt)
 {
-    float angles[WHEEL_COUNT], targets[WHEEL_COUNT];
+    float angles[WHEEL_COUNT];
+    manual_vec_t headings[WHEEL_COUNT], directions[WHEEL_COUNT], force[WHEEL_COUNT];
     float yaw_numerator = 0.0f, yaw_denominator = 0.0f;
     for (unsigned int i = 0; i < WHEEL_COUNT; ++i) {
         angles[i] = steering[i / 2U].axes[i % 2U].angle_mrad * 0.001f;
+        headings[i] = (manual_vec_t){cosf(angles[i]), sinf(angles[i])};
         float speed = wheels[i].feedback.rpm / rpm_per_mps;
         /* 接地点の平均xは−4 mm。中心化して並進の寄与を相殺する。 */
         float x = manual_x[i] + 0.004f, y = manual_y[i];
-        yaw_numerator += speed * (-y * cosf(angles[i]) + x * sinf(angles[i]));
+        yaw_numerator += speed * (-y * headings[i].x + x * headings[i].y);
         yaw_denominator += x * x + y * y;
     }
-    manual_yaw = remainderf(manual_yaw + dt * yaw_numerator / yaw_denominator, 6.283185307f);
+    float measured_omega = yaw_numerator / yaw_denominator;
+    manual_yaw = remainderf(manual_yaw + dt * measured_omega, 6.283185307f);
     float vx = input->manual_vx_mm_s * 0.001f, vy = input->manual_vy_mm_s * 0.001f;
     float limit = input->manual_limit_mm_s * 0.001f;
     float translation = hypotf(vx, vy);
@@ -573,16 +670,53 @@ static bool manual_targets(const upper_input_t *input, float dt)
     if (input->manual_heading) {
         float error = remainderf(input->heading_mrad * 0.001f - manual_yaw, 6.283185307f);
         omega = fabsf(error) < 0.0174533f ? 0.0f :
-            copysignf(fminf(10.0f, sqrtf(2.0f * 50.26548f * fabsf(error))), error);
+            copysignf(fminf(10.0f, sqrtf(2.0f * manual_yaw_accel * fabsf(error))), error);
     }
 
-    float rpm_limit = limit * rpm_per_mps;
-    float peak = rpm_limit;
+    float speed_scale = manual_speed_scale(vx, vy, omega, limit);
+    vx *= speed_scale; vy *= speed_scale; omega *= speed_scale;
+    /* ボディ座標が回ると、速度一定の旋回でも重心に横加速度が生じる。 */
+    float ref_scale = manual_speed_scale(manual_vx, manual_vy, manual_omega, limit);
+    manual_vx *= ref_scale; manual_vy *= ref_scale; manual_omega *= ref_scale;
+    float rotation_x = -measured_omega * manual_vy, rotation_y = measured_omega * manual_vx;
+    float ax = (vx - manual_vx) / dt, ay = (vy - manual_vy) / dt;
+    if (!input->manual_world) { ax += rotation_x; ay += rotation_y; }
+    float norm = hypotf(ax, ay), accel_limit = input->manual_accel_mm_s2 * 0.001f;
+    if (norm > accel_limit) { ax *= accel_limit / norm; ay *= accel_limit / norm; }
+    float alpha = clamp((omega - manual_omega) / dt, manual_yaw_accel);
+    for (unsigned int i = 0; i < WHEEL_COUNT; ++i) {
+        manual_vec_t trial = manual_wheel_velocity(manual_vx + (ax - rotation_x) * dt,
+            manual_vy + (ay - rotation_y) * dt, manual_omega + alpha * dt, i);
+        float speed = hypotf(trial.x, trial.y);
+        directions[i] = headings[i];
+        if (speed >= 0.001f) {
+            float sign = trial.x * headings[i].x + trial.y * headings[i].y < 0.0f ? -1.0f : 1.0f;
+            directions[i] = (manual_vec_t){sign * trial.x / speed, sign * trial.y / speed};
+        }
+    }
+    float acceleration_scale = 1.0f;
+    if (!manual_forces(ax, ay, alpha, directions, force)) {
+        float lo = 0.0f, hi = 1.0f;
+        for (unsigned int i = 0; i < 12U; ++i) {
+            float middle = (lo + hi) * 0.5f;
+            if (manual_forces(ax * middle, ay * middle, alpha * middle, directions, force)) { lo = middle; }
+            else { hi = middle; }
+        }
+        acceleration_scale = lo;
+        if (!manual_forces(ax * lo, ay * lo, alpha * lo, directions, force)) { return false; }
+    }
+    manual_vx += (ax * acceleration_scale - rotation_x) * dt;
+    manual_vy += (ay * acceleration_scale - rotation_y) * dt;
+    manual_omega += alpha * acceleration_scale * dt;
+    speed_scale = manual_speed_scale(manual_vx, manual_vy, manual_omega, limit);
+    manual_vx *= speed_scale; manual_vy *= speed_scale; manual_omega *= speed_scale;
     for (unsigned int i = 0; i < WHEEL_COUNT; ++i) {
         steer_range_t *range = &steering[i / 2U].range[i % 2U];
-        float x = vx - omega * manual_y[i], y = vy + omega * manual_x[i];
+        manual_vec_t ref = manual_wheel_velocity(manual_vx, manual_vy, manual_omega, i);
+        float x = ref.x, y = ref.y;
         float speed = hypotf(x, y);
-        targets[i] = 0.0f;
+        wheels[i].manual_rpm = 0.0f;
+        wheels[i].manual_ff = 0.0f;
         if (speed < 0.001f) { continue; }
         float angle = 1000.0f * atan2f(y, x);
         float best = INFINITY, selected = range->target_mrad;
@@ -601,15 +735,15 @@ static bool manual_targets(const upper_input_t *input, float dt)
         }
         if (!isfinite(best)) { return false; }
         range->target_mrad = limit_target(selected, range);
-        float rpm = speed * rpm_per_mps;
-        peak = fmaxf(peak, rpm);
-        targets[i] = sign * rpm * fmaxf(0.0f, cosf(range->target_mrad * 0.001f - angles[i]));
-    }
-    float scale = rpm_limit / peak;
-    for (unsigned int i = 0; i < WHEEL_COUNT; ++i) {
-        float next = wheels[i].manual_rpm + clamp(targets[i] * scale - wheels[i].manual_rpm, drive_default.ramp * dt);
-        /* 上限を下げた周期から適用する。加減速ランプ中も新しい上限を守る。 */
-        wheels[i].manual_rpm = clamp(next, rpm_limit);
+        float alignment = fmaxf(0.0f, cosf(range->target_mrad * 0.001f - angles[i]));
+        wheels[i].manual_rpm = sign * speed * rpm_per_mps * alignment;
+        if (!input->manual_no_ff) {
+            float longitudinal = force[i].x * headings[i].x + force[i].y * headings[i].y;
+            wheels[i].manual_ff = clamp(longitudinal * alignment / manual_force_per_amp, manual_current_limit);
+            if (fabsf(wheels[i].manual_ff) > fabsf(wheels[i].manual_peak_ff)) {
+                wheels[i].manual_peak_ff = wheels[i].manual_ff;
+            }
+        }
     }
     return true;
 }
@@ -640,6 +774,7 @@ motor_debug_status_t app_motor_debug_snapshot(uint32_t now)
             .drive_command_ma = wheel->command_ma,
             .drive_target_rpm = motion == MOTOR_DEBUG_DRIVE ?
                 (int16_t)lroundf(manual_active ? wheel->manual_rpm : ramped_rpm) : 0,
+            .drive_ff_ma = (int16_t)lroundf(wheel->manual_ff * 1000.0f),
             .steer_angle_mrad = board->axes[axis].angle_mrad, .steer_current_ma = board->axes[axis].current_ma,
             .steer_target_mrad = (int16_t)lroundf(board->range[axis].target_mrad),
             .steer_initial_mrad = board->calibration[axis].initial_phase_mrad,
@@ -736,6 +871,14 @@ const char *app_motor_rtt_calibration(void) { return rtt_calibration; }
 void app_motor_debug_rtt_command(const char *command, uint32_t now, uint8_t selected)
 {
     if (strcmp(command, "status") == 0) { rtt_status(now); return; }
+    if (strcmp(command, "manual_ff") == 0) {
+        char line[104];
+        (void)snprintf(line, sizeof(line), "MANUAL FF_PEAK_MA %d,%d,%d,%d\n",
+            (int)lroundf(wheels[0].manual_peak_ff * 1000.0f), (int)lroundf(wheels[1].manual_peak_ff * 1000.0f),
+            (int)lroundf(wheels[2].manual_peak_ff * 1000.0f), (int)lroundf(wheels[3].manual_peak_ff * 1000.0f));
+        board_debug_rtt_write(line);
+        return;
+    }
     if (strncmp(command, "bench ", 6) == 0) { start_bench(command + 6, now); return; }
     bool init_keep = strcmp(command, "init_keep") == 0;
     if (init_keep || strcmp(command, "keep") == 0) {
@@ -807,6 +950,7 @@ static void process_manual(uint32_t now, const upper_input_t *input)
         manual_active = true;
         manual_reason = "NONE";
         manual_yaw = 0.0f;
+        manual_vx = manual_vy = manual_omega = 0.0f;
         for (unsigned int i = 0; i < WHEEL_COUNT; ++i) {
             steering_t *board = &steering[i / 2U];
             unsigned int axis = i % 2U;
