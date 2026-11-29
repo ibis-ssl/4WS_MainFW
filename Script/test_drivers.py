@@ -24,6 +24,7 @@ sources = [
     'Application/App/app_power_features.c', 'Application/App/app_power_update.c',
     'Tests/test_peripherals.c', 'Application/App/app_monitor.c',
     'Application/App/app_oled_pages.c', 'Application/App/app_upper_input.c',
+    'Application/App/app_cm4_uart.c', 'Application/Board/board_cm4_uart.c', 'Application/Protocol/cm4_uart_packet.c',
     'Application/Board/board_imu_spi.c', 'Application/Board/board_oled_i2c.c',
     'Application/Device/imu.c', 'Application/Device/oled.c',
     'Application/Device/orion_can.c', 'Application/Protocol/orion_telemetry.c',
@@ -49,6 +50,7 @@ subprocess.run([str(exe), 'update'], check=True, cwd=out)
 subprocess.run([str(exe), 'power'], check=True, cwd=out)
 subprocess.run([str(exe), 'power-bench'], check=True, cwd=out)
 subprocess.run([str(exe), 'upper-oled'], check=True, cwd=out)
+subprocess.run([str(exe), 'cm4-uart'], check=True, cwd=out)
 subprocess.run([str(exe), 'rtt-buttons'], check=True, cwd=out)
 subprocess.run([str(exe), 'rtt-manual'], check=True, cwd=out)
 subprocess.run([str(exe), 'rtt-manual-voltage'], check=True, cwd=out)

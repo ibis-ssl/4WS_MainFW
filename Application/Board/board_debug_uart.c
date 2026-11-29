@@ -4,6 +4,7 @@
  * 受信エラー後の再設定はメイン処理で行い、コマンドの意味はAppへ委ねる。
  */
 #include "Board/board_debug_uart.h"
+#include "Board/board_cm4_uart.h"
 #include "Board/board_critical.h"
 #include "usart.h"
 #include <stdarg.h>
@@ -113,6 +114,7 @@ void board_debug_uart_process(void)
 }
 void HAL_UART_RxCpltCallback(UART_HandleTypeDef *handle)
 {
+    if (handle == &hlpuart1) { board_cm4_uart_rx_boundary(); return; }
     if (handle != &huart4) { return; }
     /* エラー付き受信文字は操作入力として上位へ渡さない。 */
     if (handle->ErrorCode != HAL_UART_ERROR_NONE) {
@@ -125,12 +127,18 @@ void HAL_UART_RxCpltCallback(UART_HandleTypeDef *handle)
     else { rx_buffer[rx_head] = rx_byte; __DMB(); rx_head = head; }
     if (HAL_UART_Receive_IT(handle, &rx_byte, 1) != HAL_OK) { rx_restart = true; }
 }
+void HAL_UART_RxHalfCpltCallback(UART_HandleTypeDef *handle)
+{
+    if (handle == &hlpuart1) { board_cm4_uart_rx_boundary(); }
+}
 void HAL_UART_TxCpltCallback(UART_HandleTypeDef *handle)
 {
+    if (handle == &hlpuart1) { board_cm4_uart_tx_complete(); return; }
     if (handle == &huart4) { stats.tx_completed++; tx_busy = false; }
 }
 void HAL_UART_ErrorCallback(UART_HandleTypeDef *handle)
 {
+    if (handle == &hlpuart1) { board_cm4_uart_error(); return; }
     if (handle != &huart4) { return; }
     if (handle->ErrorCode & HAL_UART_ERROR_DMA) { stats.tx_errors++; tx_failed = true; }
     else { stats.rx_errors++; }

@@ -5,7 +5,8 @@
 #include <stddef.h>
 typedef enum { HAL_OK, HAL_ERROR, HAL_BUSY } HAL_StatusTypeDef;
 typedef int IRQn_Type;
-enum { FDCAN1_IT0_IRQn, FDCAN2_IT0_IRQn, DMA1_Channel1_IRQn, DMA1_Channel2_IRQn, ADC1_2_IRQn, UART4_IRQn, TIM6_DAC_IRQn };
+enum { FDCAN1_IT0_IRQn, FDCAN2_IT0_IRQn, DMA1_Channel1_IRQn, DMA1_Channel2_IRQn, ADC1_2_IRQn, UART4_IRQn,
+    TIM6_DAC_IRQn, DMA1_Channel3_IRQn, DMA1_Channel4_IRQn, LPUART1_IRQn, MOCK_IRQ_COUNT };
 extern uint32_t mock_primask, mock_tick;
 extern uint32_t mock_basepri, mock_ipsr;
 #define __NVIC_PRIO_BITS 4U
@@ -103,10 +104,15 @@ void HAL_FDCAN_TxFifoEmptyCallback(FDCAN_HandleTypeDef *);
 void HAL_FDCAN_ErrorStatusCallback(FDCAN_HandleTypeDef *, uint32_t);
 typedef struct { uint32_t Request, Direction, PeriphInc, MemInc, PeriphDataAlignment,
     MemDataAlignment, Mode, Priority; } DMA_InitTypeDef;
-typedef struct { void *Instance; DMA_InitTypeDef Init; void *Parent; } DMA_HandleTypeDef;
+typedef void DMA_Channel_TypeDef;
+typedef struct { DMA_Channel_TypeDef *Instance; DMA_InitTypeDef Init; void *Parent; uint32_t remaining; } DMA_HandleTypeDef;
 #define DMA1_Channel1 ((void *)1)
 #define DMA1_Channel2 ((void *)2)
+#define DMA1_Channel3 ((void *)3)
+#define DMA1_Channel4 ((void *)4)
 #define DMA_REQUEST_UART4_TX 30U
+#define DMA_REQUEST_LPUART1_RX 34U
+#define DMA_REQUEST_LPUART1_TX 35U
 #define DMA_REQUEST_ADC1 5U
 #define DMA_MEMORY_TO_PERIPH 1U
 #define DMA_PERIPH_TO_MEMORY 0U
@@ -119,11 +125,12 @@ typedef struct { void *Instance; DMA_InitTypeDef Init; void *Parent; } DMA_Handl
 #define DMA_NORMAL 0U
 #define DMA_CIRCULAR 1U
 #define DMA_PRIORITY_LOW 0U
+#define __HAL_DMA_GET_COUNTER(dma) ((dma)->remaining)
 #define __HAL_LINKDMA(handle, field, dma) do { (handle)->field = &(dma); (dma).Parent = (handle); } while (0)
 HAL_StatusTypeDef HAL_DMA_Init(DMA_HandleTypeDef *);
 void HAL_DMA_IRQHandler(DMA_HandleTypeDef *);
-typedef struct { DMA_HandleTypeDef *hdmatx; uint32_t ErrorCode; } UART_HandleTypeDef;
-extern UART_HandleTypeDef huart4;
+typedef struct { DMA_HandleTypeDef *hdmatx, *hdmarx; uint32_t ErrorCode; } UART_HandleTypeDef;
+extern UART_HandleTypeDef huart4, hlpuart1;
 #define HAL_UART_ERROR_NONE 0U
 #define HAL_UART_ERROR_DMA 16U
 #define UART_CLEAR_OREF 1U
@@ -132,11 +139,14 @@ extern UART_HandleTypeDef huart4;
 #define UART_CLEAR_PEF 8U
 #define __HAL_UART_CLEAR_FLAG(handle, flags) ((void)(handle), (void)(flags))
 HAL_StatusTypeDef HAL_UART_Receive_IT(UART_HandleTypeDef *, uint8_t *, uint16_t);
+HAL_StatusTypeDef HAL_UART_Receive_DMA(UART_HandleTypeDef *, uint8_t *, uint16_t);
 HAL_StatusTypeDef HAL_UART_Transmit_DMA(UART_HandleTypeDef *, uint8_t *, uint16_t);
+HAL_StatusTypeDef HAL_UART_Abort(UART_HandleTypeDef *);
 HAL_StatusTypeDef HAL_UART_AbortTransmit(UART_HandleTypeDef *);
 HAL_StatusTypeDef HAL_UART_AbortReceive(UART_HandleTypeDef *);
 void HAL_UART_IRQHandler(UART_HandleTypeDef *);
 void HAL_UART_RxCpltCallback(UART_HandleTypeDef *);
+void HAL_UART_RxHalfCpltCallback(UART_HandleTypeDef *);
 void HAL_UART_TxCpltCallback(UART_HandleTypeDef *);
 void HAL_UART_ErrorCallback(UART_HandleTypeDef *);
 typedef struct { DMA_HandleTypeDef *DMA_Handle; } ADC_HandleTypeDef;

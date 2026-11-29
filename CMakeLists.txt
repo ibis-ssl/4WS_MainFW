@@ -57,9 +57,11 @@ target_sources(${CMAKE_PROJECT_NAME} PRIVATE
     Application/App/app_upper_input.c
     Application/App/app_motor_debug.c
     Application/App/app_control.c
+    Application/App/app_cm4_uart.c
     Application/Board/board_buzzer.c
     Application/Board/board_can.c
     Application/Board/board_control_timer.c
+    Application/Board/board_cm4_uart.c
     Application/Board/board_debug_uart.c
     Application/Board/board_debug_rtt.c
     Application/Board/board_gpio.c
@@ -77,6 +79,7 @@ target_sources(${CMAKE_PROJECT_NAME} PRIVATE
     Application/Device/user_switch_board.c
     Application/Protocol/power_packet.c
     Application/Protocol/atlas_motor_packet.c
+    Application/Protocol/cm4_uart_packet.c
     Application/Protocol/orion_telemetry.c
 )
 

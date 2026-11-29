@@ -23,6 +23,7 @@
 #include "App/app_power_update.h"
 #include "App/app_oled_pages.h"
 #include "App/app_upper_input.h"
+#include "App/app_cm4_uart.h"
 #include "Board/board_gpio.h"
 
 static uint32_t led_sequence_ms;
@@ -63,6 +64,7 @@ bool app_init(void)
     app_power_features_start(now);
     app_oled_pages_init();
     app_upper_input_init();
+    if (!app_cm4_uart_init(now)) { return false; }
     led_sequence_begin();
     app_monitor_init();
     if (!board_control_timer_start(APP_CONTROL_FREQUENCY_HZ, app_control_step)) { return false; }
@@ -97,6 +99,7 @@ void app_process(void)
     uint8_t mode = user_mode_code();
     user_switch_t pressed = user_switch_read();
     bool remote_button = app_host_rtt_process(now, mode, &pressed);
+    app_cm4_uart_receive(now);
     app_motor_debug_process(now, mode, pressed, remote_button);
     const bool power_update = app_power_update_locked();
     app_power_features_process(now, power_update || app_steer_update_locked(), mode, pressed, remote_button);
@@ -109,6 +112,7 @@ void app_process(void)
     app_power_features_publish_fault();
     app_power_update_process(now);
     app_steer_update_process(now);
+    app_cm4_uart_feedback(now, app_steer_update_locked() || app_power_update_locked());
     app_oled_pages_process(now, mode, pressed);
     /* 更新応答の回収を優先し、同期I2C転送をFlash書込み中に挟まない。 */
     if (app_steer_update_status().state == STEER_UPDATE_RUNNING || app_power_update_quiet()) { return; }

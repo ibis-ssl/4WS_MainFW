@@ -72,7 +72,7 @@ UARTの整形関数名は`p()`とし、main側で常時10 Hz実行する。`p()`
 
 GPIO APIはビルド対象へ登録済み。Appは全High点灯として、0→1→2→3→R→G→Bを各200 msで繰り返し、mainで切り替える。SW・DIPの回路上の極性は[ハードウェア](hardware.md#スイッチの対応とio設定)、LED出力の確認結果と目視未確認の範囲は[検証記録](records/development_history.md#動作中ledの繰り返し点灯2026-10-10)を参照する。
 
-CAN、UART4、ブザー、U_BTNの基礎ドライバは起動処理へ接続済み。GPIOのLED APIはAppの起動表示から操作する。ADC1の取得対象はU_BTNだけに変更した。SPI2スレーブに対してCM4_CSが出力である点は未解決で、CM4通信は未実装。
+CAN、UART4、ブザー、U_BTNの基礎ドライバは起動処理へ接続済み。GPIOのLED APIはAppの起動表示から操作する。ADC1の取得対象はU_BTNだけに変更した。J13の上位UARTはLPUART1・DMA1 Channel3/4を使い、既存のUART4・DMA1 Channel2とのHALコールバックをハンドルで振り分ける。SPI2スレーブに対してCM4_CSが出力である点は将来のSPI実装時に照合する。
 
 ## ビルドと生成コード
 

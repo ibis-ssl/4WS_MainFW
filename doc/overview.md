@@ -4,7 +4,7 @@
 
 RoboCup SSL用ロボットの4輪ステアリング機体に搭載するメイン制御ボードです。2026-09-13に提示された要求として、次を定義します。
 
-- ochin-CM4v2にマウントされたCM4とSPIで通信する。
+- 当初はochin-CM4v2上のCM4とSPI通信する予定だった。暫定実装では上位SBCと[J13のOrion互換UART](cm4_uart.md)で通信する。
 - 機体内部の高速なフィードバック制御を担う。制御対象、CM4やアクチュエーター側基板との制御分担は今後決定する。周期はユーザー指定の500 Hzとする。
 - 通常動作とボタン操作による出力デバッグなど、単純なモード切替を行う。
 
@@ -13,7 +13,7 @@ RoboCup SSL用ロボットの4輪ステアリング機体に搭載するメイ�
 | 通常モード | CM4からのコマンドを受け付けて動作する | [共通の設計案・未決事項](../specs/proposals/control_modes.md#実装前に確定する事項)を参照 |
 | モーターデバッグ | SW7のコード3で、ボタンからAtlasの初期化・角度指令・C610速度指令を操作する | [操作と実機確認](atlas_bringup.md#モーターデバッグの操作) |
 
-モーターデバッグへの出入りと停止処理を実装済みです。通常動作のCM4通信と機体制御は未実装です。基礎ドライバと[CAN・IMU・OLED](peripherals.md)の取得・診断機能の実機検証は[検証記録](records/README.md)にまとめています。
+モーターデバッグへの出入りと停止処理を実装済みです。J13のUARTで上位指令を受け、診断と帰還送信に使います。上位指令による通常走行は未実装です。基礎ドライバと[CAN・IMU・OLED](peripherals.md)の取得・診断機能の実機検証は[検証記録](records/README.md)にまとめています。
 
 ## 通信仕様と実装状況
 
@@ -21,12 +21,12 @@ AtlasのMain―周辺基板間の具体的なID・payload・周期・予約は[C
 
 | 対象 | 参照する契約・設計 | 本FWの状態 |
 |---|---|---|
-| CM4からの指令 | [共通コマンド](../specs/common/control_packet.md)、[4WSのモード・SPI設計案](../specs/proposals/control_modes.md) | 共通の入力APIとRTT診断表示を実装。物理SPIでの受信と機体出力は未実装。[SW7とOLED](design/local_modes_oled.md) |
-| MainからCM4への帰還 | [共通128バイトfeedback](../specs/common/feedback_packet.md) | 採用設計あり。各項目の取得・格納、CRC生成、SPI送信は未実装 |
+| 上位SBCからの指令 | [共通コマンド](../specs/common/control_packet.md)、[4WSのモード・SPI設計案](../specs/proposals/control_modes.md) | J13の72 byte指令を既存の上位入力へ渡す。物理SPIでの受信と機体出力は未実装。[SW7とOLED](design/local_modes_oled.md) |
+| MainからCM4への帰還 | [共通128バイトfeedback](../specs/common/feedback_packet.md) | J13から取得済みの項目とCRCを格納して送信。SPI送信は未実装 |
 | SPIの物理条件・転送手順 | [SPI設計案](../specs/proposals/control_modes.md#4ws-mainへのspi転送仮仕様) | 未実装。生成設定のSPI2はslave、CM4_CSはGPIO出力のため、設計案との対応確認が必要 |
 | CAN機器通信 | [Orion CAN契約](../specs/common/orion_can.md)・[Atlas CAN](design/atlas_can.md) | Classic CAN転送、Atlas/C610のデバッグ制御、CAN2電源API、Orion受信解析を実装。[バス割当](atlas_bringup.md#バスと車輪)の実配線・車輪位置は結合時に照合 |
 
-共通feedbackの採用設計は、転送や制御の実装完了を示しません。現在のUART4ログ・SWD診断RAMは本repoの内部診断で、CM4向けfeedbackではありません。Orionの停止条件・UART・更新方式を4WSの確定仕様へ転用しません。文書の所有範囲は[管理境界](specs_migration.md)を参照してください。
+J13のフィードバックとUART4ログ・SWD診断RAMは独立しています。J13で採用したOrion互換の通信範囲と未実装項目は[暫定UART仕様](cm4_uart.md)を参照してください。文書の所有範囲は[管理境界](specs_migration.md)を参照してください。
 
 ## 旧世代ボードの参照先
 

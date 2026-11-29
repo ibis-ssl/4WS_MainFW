@@ -20,6 +20,8 @@
 #include "App/app_power_features.h"
 #include "App/app_power_update.h"
 #include "App/app_upper_input.h"
+#include "App/app_cm4_uart.h"
+#include "Protocol/cm4_uart_packet.h"
 #include "App/app_oled_pages.h"
 #include "Device/oled.h"
 #include "Board/board_gpio.h"
@@ -37,10 +39,10 @@ void (*mock_dmb_hook)(void);
 TIM_TypeDef mock_tim6;
 mock_core_debug_t mock_core_debug;
 mock_dwt_t mock_dwt;
-static uint32_t irq_priorities[7], uart_transfers;
+static uint32_t irq_priorities[MOCK_IRQ_COUNT], uart_transfers;
 void TIM6_DAC_IRQHandler(void);
 FDCAN_HandleTypeDef hfdcan1 = {0}, hfdcan2 = {1};
-UART_HandleTypeDef huart4;
+UART_HandleTypeDef huart4, hlpuart1;
 ADC_HandleTypeDef hadc1;
 static TIM_TypeDef timer;
 TIM_HandleTypeDef htim1 = {.Instance=&timer};
@@ -52,6 +54,9 @@ static FDCAN_RxHeaderTypeDef rx_header_override;
 static bool override_header;
 static uint8_t *uart_rx, *uart_tx;
 static uint16_t uart_tx_length;
+static uint8_t *cm4_rx, *cm4_tx;
+static uint16_t cm4_rx_length;
+static unsigned int cm4_tx_count;
 static size_t uart_offset(const char *expected)
 {
     size_t length = strlen(expected);
@@ -144,8 +149,25 @@ HAL_StatusTypeDef HAL_DMA_Init(DMA_HandleTypeDef *h) { (void)h; return HAL_OK; }
 void HAL_DMA_IRQHandler(DMA_HandleTypeDef *h) { (void)h; }
 HAL_StatusTypeDef HAL_UART_Receive_IT(UART_HandleTypeDef *h, uint8_t *data, uint16_t length)
 { assert(h == &huart4 && length == 1); uart_rx=data; h->ErrorCode=0; return fail_uart_rx ? HAL_ERROR : HAL_OK; }
+HAL_StatusTypeDef HAL_UART_Receive_DMA(UART_HandleTypeDef *h, uint8_t *data, uint16_t length)
+{
+    assert(h == &hlpuart1 && h->hdmarx->Init.Mode == DMA_CIRCULAR);
+    cm4_rx = data;
+    cm4_rx_length = length;
+    h->hdmarx->remaining = length;
+    return HAL_OK;
+}
 HAL_StatusTypeDef HAL_UART_Transmit_DMA(UART_HandleTypeDef *h, uint8_t *data, uint16_t length)
-{ assert(h == &huart4); uart_tx=data; uart_tx_length=length; if (!fail_uart_tx) { uart_transfers++; } return fail_uart_tx ? HAL_ERROR : HAL_OK; }
+{
+    if (h == &hlpuart1) {
+        assert(length == CM4_UART_FEEDBACK_SIZE && h->hdmatx->Init.Mode == DMA_NORMAL);
+        cm4_tx = data;
+        cm4_tx_count++;
+        return HAL_OK;
+    }
+    assert(h == &huart4); uart_tx=data; uart_tx_length=length; if (!fail_uart_tx) { uart_transfers++; } return fail_uart_tx ? HAL_ERROR : HAL_OK;
+}
+HAL_StatusTypeDef HAL_UART_Abort(UART_HandleTypeDef *h) { assert(h == &hlpuart1); h->ErrorCode=0; return HAL_OK; }
 HAL_StatusTypeDef HAL_UART_AbortTransmit(UART_HandleTypeDef *h) { (void)h; return HAL_OK; }
 HAL_StatusTypeDef HAL_UART_AbortReceive(UART_HandleTypeDef *h) { h->ErrorCode=0; return HAL_OK; }
 void HAL_UART_IRQHandler(UART_HandleTypeDef *h) { (void)h; }
@@ -1438,6 +1460,114 @@ static void test_power_firmware(void)
     assert(app_power_update_status().state == POWER_UP_DONE && app_power_update_status().written == sizeof(image));
 }
 
+static void cm4_inject(const uint8_t *bytes, size_t size)
+{
+    DMA_HandleTypeDef *dma = hlpuart1.hdmarx;
+    for (size_t i = 0; i < size; ++i) {
+        cm4_rx[cm4_rx_length - dma->remaining] = bytes[i];
+        if (--dma->remaining == cm4_rx_length / 2U) { HAL_UART_RxHalfCpltCallback(&hlpuart1); }
+        if (dma->remaining == 0) {
+            dma->remaining = cm4_rx_length;
+            HAL_UART_RxCpltCallback(&hlpuart1);
+        }
+    }
+}
+
+static void cm4_checksum(uint8_t command[CM4_UART_COMMAND_SIZE])
+{
+    uint8_t sum = 0;
+    for (unsigned int i = 0; i < CM4_UART_COMMAND_SIZE - 1U; ++i) { sum += command[i]; }
+    command[CM4_UART_COMMAND_SIZE - 1U] = sum;
+}
+
+static void test_cm4_uart(void)
+{
+    assert(app_init());
+    assert(hlpuart1.hdmarx->Init.Request == DMA_REQUEST_LPUART1_RX);
+    assert(hlpuart1.hdmatx->Init.Request == DMA_REQUEST_LPUART1_TX);
+    uint8_t command[CM4_UART_COMMAND_SIZE] = {[0] = 0xfe, [1] = 42, [22] = 8, [23] = 3,
+        [24] = 0x7f, [25] = 0xff, [26] = 0x7f, [27] = 0xff, [29] = 0xfe};
+    cm4_checksum(command);
+    cm4_inject((const uint8_t[]){0, 7, 0xfe, 3}, 4);
+    cm4_inject(command, 19);
+    mock_tick = 2;
+    app_process();
+    assert(app_upper_input_read(mock_tick).source == UPPER_NONE);
+    cm4_inject(command + 19, sizeof(command) - 19);
+    mock_tick = 8;
+    app_process();
+    upper_input_t input = app_upper_input_read(mock_tick);
+    assert(input.source == UPPER_CM4 && input.stop);
+    assert(cm4_tx_count == 1 && cm4_tx[0] == 0xab && cm4_tx[1] == 0xea);
+    assert(cm4_tx[3] == 42 && cm4_tx[4] == 1);
+    assert(cm4_tx[100] == 0xff && cm4_tx[101] == 0xff);
+    float position;
+    memcpy(&position, cm4_tx + 112, sizeof(position));
+    assert(isnan(position));
+
+    /* 別実装の多項式除算で、ヘッダへのCRC格納と対象範囲を照合する。 */
+    uint16_t remainder = 0;
+    for (unsigned int i = 3; i <= CM4_UART_FEEDBACK_SIZE; ++i) {
+        uint8_t byte = i == CM4_UART_FEEDBACK_SIZE ? 0 : cm4_tx[i];
+        for (unsigned int bit = 0; bit < 8; ++bit) {
+            remainder = (uint16_t)((remainder << 1U) | ((byte >> (7U - bit)) & 1U));
+            if ((remainder & 0x100U) != 0U) { remainder ^= 0x107U; }
+        }
+    }
+    assert(cm4_tx[2] == remainder);
+
+    /* RTTが選択されても帰還にはJ13上の最後の有効指令のカウンタを反射する。 */
+    assert(app_upper_input_accept(UPPER_RTT, command, CM4_UART_COMMAND_BODY_SIZE, 9));
+    command[1] = 43;
+    cm4_checksum(command);
+    cm4_inject(command, sizeof(command));
+    app_cm4_uart_receive(10);
+    assert(app_upper_input_read(10).source == UPPER_RTT);
+    app_cm4_uart_feedback(16, false);
+    assert(cm4_tx_count == 1 && cm4_tx[3] == 42);
+    HAL_UART_TxCpltCallback(&hlpuart1);
+    app_cm4_uart_feedback(24, true);
+    assert(cm4_tx_count == 1);
+    app_cm4_uart_feedback(32, false);
+    assert(cm4_tx_count == 2 && cm4_tx[3] == 43 && cm4_tx[4] == 2);
+    HAL_UART_TxCpltCallback(&hlpuart1);
+
+    command[1] = 44;
+    cm4_inject(command, sizeof(command)); /* チェックサムを更新していない。 */
+    app_cm4_uart_receive(40);
+    assert(app_upper_input_read(40).cm4.age_ms == 30);
+
+    /* DMAリング末尾をまたいでも、有効フレームを取り出す。 */
+    const uint8_t padding[512] = {0};
+    uint32_t length_to_wrap = hlpuart1.hdmarx->remaining;
+    cm4_inject(padding, length_to_wrap - 8U);
+    app_cm4_uart_receive(41);
+    app_cm4_uart_receive(41);
+    cm4_checksum(command);
+    cm4_inject(command, sizeof(command));
+    app_cm4_uart_receive(42);
+    assert(app_upper_input_read(42).cm4.age_ms == 0);
+
+    /* 受信欠落とUARTエラーで同期を捨て、次の完全なフレームだけを受理する。 */
+    command[1] = 45;
+    cm4_checksum(command);
+
+    cm4_inject((const uint8_t[513]){0}, 513);
+    app_cm4_uart_receive(48);
+    cm4_checksum(command);
+    cm4_inject(command, 22);
+    app_cm4_uart_receive(49);
+    HAL_UART_ErrorCallback(&hlpuart1);
+    app_cm4_uart_receive(50);
+    assert(app_upper_input_read(50).cm4.age_ms == 8);
+    cm4_inject(command, sizeof(command));
+    app_cm4_uart_receive(300);
+    assert(app_upper_input_read(300).source == UPPER_CM4);
+    app_cm4_uart_feedback(300, false);
+    assert(cm4_tx_count == 3 && cm4_tx[3] == 45 && cm4_tx[4] == 3);
+    assert(app_upper_input_read(550).source == UPPER_NONE);
+}
+
 int main(int argc, char **argv)
 {
     void test_peripherals(void);
@@ -1449,6 +1579,7 @@ int main(int argc, char **argv)
     if (argc>1 && strcmp(argv[1],"power")==0) { test_power_supply(); puts("PASS: power keepalive, HV standby and shutdown"); return 0; }
     if (argc>1 && strcmp(argv[1],"power-bench")==0) { test_power_bench(); puts("PASS: power limits, mouse and kicker mode interlock"); return 0; }
     if (argc>1 && strcmp(argv[1],"upper-oled")==0) { test_upper_oled(); puts("PASS: SW7, RTT priority, firmware IDs and OLED pages"); return 0; }
+    if (argc>1 && strcmp(argv[1],"cm4-uart")==0) { test_cm4_uart(); puts("PASS: Orion-compatible J13 UART and feedback"); return 0; }
     if (argc>1 && strcmp(argv[1],"rtt-buttons")==0) { test_rtt_buttons(); puts("PASS: RTT button mode, release, lease and physical takeover"); return 0; }
     if (argc>1 && strcmp(argv[1],"rtt-manual")==0) { test_rtt_manual(); puts("PASS: RTT manual drive, steering, lease and mode interlocks"); return 0; }
     if (argc>1 && strcmp(argv[1],"rtt-manual-voltage")==0) { test_rtt_manual_voltage(); puts("PASS: RTT manual motoring limit uses the battery voltage"); return 0; }

@@ -10,8 +10,8 @@
 |---|---|---|
 | 機体 | RoboCup SSL用の4輪ステアリング機体 | 駆動・操舵用アクチュエーター、ドライバー、フィードバックセンサーの構成 |
 | メイン制御ボード | 機体内の高速フィードバック制御と単純なモード切替を担当。TIM6で500 Hz | 制御演算・制御分担 |
-| 上位側HW | ochin-CM4v2にマウントされたCM4 | 接続コネクター、信号配線 |
-| CM4との通信 | 通信方式と役割・指令・帰還は[specsのSPI設計案](../specs/proposals/control_modes.md#4ws-mainへのspi転送仮仕様)を参照 | 未確定の通信条件はspecsで管理。現在のピン・生成設定との整合は下記「SPIとCS」で確認 |
+| 上位側HW | 暫定UART接続のSBC | 機種・SBC側ポートは未確定 |
+| 上位通信 | [J13のOrion互換UART](cm4_uart.md) | SBC側配線と実機疎通は未確認。SPIは将来の設計案 |
 | 操作入力 | ボタン操作によるアクチュエーター出力デバッグを行う。U_BTNは旧HW同等。DIPと追加SWの配線は下記の対応表を参照 | DIPと追加SWによるモード選択方法・操作仕様 |
 
 以降のピン・周辺機能表は設定済みの内容であり、接続HWの型番や用途の確定を意味しません。IMUはICM-20602、OLEDはSH1106として実装しています。機体軸対応や校正、モータードライバー、その他のセンサーやサブ基板の詳細は追加定義が必要です。
@@ -51,7 +51,7 @@ STM32G474RET6（LQFP64）を使用します。16 MHz HSIをPLLへ入力し、`M=
 | PB7 / PA15 | I2C1 SDA / SCL | I2C1、AF4・open-drain。PA15 SCLはLCD用J18-3（ユーザー提示の回路図・基板対応） |
 | PB11 | LED_1 | GPIO出力、初期Low |
 | PB13 / PB14 / PB15 | SPI2 SCK / MISO / MOSI | SPI2スレーブ |
-| PC0 / PC1 | LPUART1 RX / TX | LPUART1 |
+| PC0 / PC1 | LPUART1 RX / TX | J13の上位UART |
 | PC4 | ラベルなし | GPIO出力、初期Low |
 | PC5 | IMU_FSYNC | GPIO入力、内部pullなし |
 | PC6 | CM4_CS | GPIO出力、初期Low |
@@ -121,7 +121,7 @@ U_BTNの複数押下は識別しません。判定した方向に対応するビ
 | FDCAN1 | Normal、Classic、自動再送、1 Mbit/s |
 | FDCAN2 | Normal、Classic、自動再送、1 Mbit/s |
 | I2C1 | 7 bit address、400 kHz設定、timing `0x60400D28`。`.ioc`・生成コード・Boardの値は一致。PB7/PA15の内部プルアップはBoardが実行時に適用 |
-| LPUART1 | 2,000,000 baud、8-N-1、flow controlなし |
+| LPUART1 | J13、1,000,000 baud、8-N-1、フロー制御なし、RX DMA1 Channel3／TX DMA1 Channel4 |
 | UART4 | デバッグ、2,000,000 baud、8-N-1、TX DMA1 Channel2、RX 1 byte割り込み |
 | SPI1 | マスター、full duplex、8 bit、Mode 0、MSB first、software NSS。生成初期値10.625 Mbit/s、IMU開始時にBoardが5.3125 Mbit/sへ設定 |
 | SPI2 | スレーブ、full duplex、8 bit、Mode 0、MSB first、software NSS |
@@ -151,6 +151,6 @@ PA0～PA3はアナログ設定ですが、regular conversionはADC1_IN3（PA2、
 
 ### SPIとCS
 
-CM4との通信条件・役割は[specsのSPI設計案](../specs/proposals/control_modes.md#4ws-mainへのspi転送仮仕様)を参照します。SPI1はIMU用のmasterで、SPI2は現状software NSSのslave設定です。CM4_CSはSTM32側のGPIO出力になっており、設計案を実装する際にピン・生成設定との対応を確認します。SPIの生成設定と`.ioc`は今回変更していません。
+CM4との通信条件・役割は[specsのSPI設計案](../specs/proposals/control_modes.md#4ws-mainへのspi転送仮仕様)を参照します。SPI1はIMU用のmasterで、SPI2は現状software NSSのslave設定です。CM4_CSはSTM32側のGPIO出力になっており、設計案を実装する際にピン・生成設定との対応を確認します。J13のUARTはSPI2とCM4_CSを使いません。
 
 SPI_IMU_CSとCM4_CSの生成初期レベルはLowです。IMUはBoard開始時にCSをHighへ戻し、SPI転送時だけLowにします。CM4_CSの役割と初期レベルはCM4通信仕様の確定時に確認します。
