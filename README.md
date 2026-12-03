@@ -24,7 +24,7 @@ PCのRTT GUIは `uv run main-rtt-gui` で起動し、ST-Linkが1台なら自動�
 
 RTT GUIの「IMU計測」では、取り付け位置を補正して10 Hzのローパスをかけた機体重心の水平加速度を縦軸±20 m/s²で表示できます。同じST-Link接続からIMUの公称500 HzデータをCSVに記録するには、RTT GUIを接続した状態で、別のPowerShellから `uv run --locked record-imu-rtt --seconds 15` を実行します。[IMU記録手順](doc/peripherals.md#rttで走行中のimuを記録)
 
-RTT GUIの「マウス計測」では、電源基板のマウスによる移動量・速度・加速度を表示できます。[マウス計測手順](doc/peripherals.md#rtt-guiでマウス変位速度加速度を表示)
+RTT GUIの「マウス計測」では、電源基板のマウスによる移動量・速度・加速度を表示でき、補正倍率を指定できます。[マウス計測手順](doc/peripherals.md#rtt-guiでマウス変位速度加速度を表示)
 
 通常モードの機体制御用入口はTIM6割り込みから500 Hz（2 ms）で呼びます。モーターデバッグの車輪速度制御もこの周期を基準とし、PID演算・CAN送信とUART4の10 Hz状態表示はメインループで実行します。UART4は空白で列幅を揃え、各ページの周期表示を200 byte以内の1行に収めます。`3` の `KICKER` ページでCAN2電源基板の電圧、電流、温度、出力状態、最新Faultを確認できます。
 

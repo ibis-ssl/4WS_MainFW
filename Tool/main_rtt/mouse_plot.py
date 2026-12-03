@@ -82,6 +82,10 @@ class MousePlot:
         self.scale_text = tk.StringVar(master=self.window, value=f"{DEFAULT_MM_PER_COUNT:g}")
         self.scale_entry = ttk.Entry(bar, textvariable=self.scale_text, width=9)
         self.scale_entry.pack(side="left", padx=6)
+        ttk.Label(bar, text="補正倍率").pack(side="left", padx=(6, 0))
+        self.factor_text = tk.StringVar(master=self.window, value="1")
+        self.factor_entry = ttk.Entry(bar, textvariable=self.factor_text, width=7)
+        self.factor_entry.pack(side="left", padx=6)
         self.status = tk.StringVar(master=self.window)
         ttk.Label(self.window, textvariable=self.status, padding=(12, 0)).pack(anchor="w")
         legend = ttk.Frame(self.window, padding=(12, 2))
@@ -107,17 +111,19 @@ class MousePlot:
             return
         try:
             scale = float(self.scale_text.get())
-            if not math.isfinite(scale) or scale <= 0:
+            factor = float(self.factor_text.get())
+            effective_scale = scale * factor
+            if not all(math.isfinite(value) and value > 0 for value in (scale, factor, effective_scale)):
                 raise ValueError
         except ValueError:
-            self.message = "距離換算には正の有限値を指定してください"
+            self.message = "距離換算と補正倍率には、掛け合わせても正の有限値になる値を指定してください"
             return
         with self.lock:
             self.points.clear()
             self.message = "マウスRTTに接続中"
         self.last_drawn = None
         self.finished.clear()
-        self.worker = Thread(target=self.receive, args=(scale,), daemon=True)
+        self.worker = Thread(target=self.receive, args=(effective_scale,), daemon=True)
         self.worker.start()
 
     def stop(self):
@@ -153,6 +159,7 @@ class MousePlot:
         self.start_button.configure(state="disabled" if active else "normal")
         self.stop_button.configure(state="normal" if active else "disabled")
         self.scale_entry.configure(state="disabled" if active else "normal")
+        self.factor_entry.configure(state="disabled" if active else "normal")
         with self.lock:
             end = self.points[-1][0] if self.points else 0.0
             points = tuple(self.points) if end != self.last_drawn else None
