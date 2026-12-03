@@ -4,10 +4,31 @@ import math
 import unittest
 
 from main_rtt.imu_estimate import (CALIBRATION_SAMPLES, GRAVITY, LEVER_ARM, SAMPLE_PERIOD,
-                                    ImuEstimate, cross, sensor_to_body)
+                                    Estimate, HorizontalLowPass, ImuEstimate, cross, sensor_to_body)
 
 
 class ImuEstimateTests(unittest.TestCase):
+    def test_horizontal_projection_ignores_vertical_motion_and_heading(self):
+        pitch = math.radians(30)
+        vertical = Estimate((0, 30, 110), (-math.sin(pitch), 0.0, math.cos(pitch)))
+        self.assertLess(math.hypot(*vertical.horizontal_acceleration()), 1e-12)
+        forward = Estimate((0, 30, 110), (math.cos(pitch), 2.0, math.sin(pitch)))
+        self.assertEqual(forward.horizontal_acceleration(), (1.0, 2.0))
+
+    def test_low_pass_retains_low_frequency_and_resets_on_gap(self):
+        smoothing = HorizontalLowPass()
+        steady = []
+        for n in range(1000):
+            t = n * SAMPLE_PERIOD
+            output = smoothing.update((math.sin(math.tau * 2 * t), math.sin(math.tau * 50 * t)))
+            if n >= 500:
+                steady.append(output)
+        slow, fast = (max(map(abs, axis)) for axis in zip(*steady))
+        self.assertGreater(slow, .99)
+        self.assertLess(fast, .05)
+        self.assertIsNone(smoothing.update(None))
+        self.assertEqual(smoothing.update((3.0, -2.0)), (3.0, -2.0))
+
     def calibrated(self, force=(0.0, 0.0, GRAVITY), bias=(.2, -.1, .4)):
         estimator = ImuEstimate(sensor_to_body(("+X", "+Y", "+Z")))
         for _ in range(CALIBRATION_SAMPLES):

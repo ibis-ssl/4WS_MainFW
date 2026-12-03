@@ -1,4 +1,4 @@
-"""RTT ch1から記録し、IMU生値・姿勢・重心加速度を表示するTkウィンドウ。"""
+"""RTT ch1からIMUを取得し、機体重心の水平加速度を表示するTkウィンドウ。"""
 
 from collections import deque
 from contextlib import closing
@@ -9,26 +9,21 @@ import time
 import tkinter as tk
 from tkinter import ttk
 
-from .imu_estimate import AXES, SAMPLE_PERIOD, ImuEstimate, sensor_to_body
+from .imu_estimate import (AXES, HORIZONTAL_CUTOFF_HZ, SAMPLE_PERIOD, HorizontalLowPass,
+                           ImuEstimate, sensor_to_body)
 from .imu_transport import IMU_PORT, samples
 
 
 HISTORY_SECONDS = 8
-COLORS = ("#bc4938", "#168068", "#316ab4")
-PLOTS = (
-    ("加速度の生値 [count]", ("X", "Y", "Z"), 1000),
-    ("角速度の生値 [count]", ("X", "Y", "Z"), 100),
-    ("推定姿勢 [°]", ("ロール", "ピッチ", "相対ヨー"), 5),
-    ("機体重心の補正加速度 [m/s²]", ("前後", "左右", "上下"), 1),
-)
+COLORS = ("#bc4938", "#168068")
 
 
 class ImuPlot:
     def __init__(self, root, on_close):
         self.window = tk.Toplevel(root)
         self.window.title("4WS · IMU計測")
-        self.window.geometry("875x735")
-        self.window.minsize(650, 550)
+        self.window.geometry("875x460")
+        self.window.minsize(650, 335)
         self.on_close = on_close
         self.window.protocol("WM_DELETE_WINDOW", self.close)
         self.points = deque(maxlen=4250)
@@ -62,18 +57,16 @@ class ImuPlot:
         self.status = tk.StringVar(master=self.window)
         ttk.Label(info, textvariable=self.status).pack(side="left")
         ttk.Label(info, text="重心 → IMU  前50 / 左55 / 上60 mm").pack(side="right")
-        self.canvases = []
-        for title, labels, _ in PLOTS:
-            pane = ttk.LabelFrame(self.window, text=title, padding=(4, 1))
-            pane.pack(fill="both", expand=True, padx=12, pady=(0, 5))
-            legend = ttk.Frame(pane)
-            legend.pack(anchor="ne", padx=6)
-            for label, color in zip(labels, COLORS):
-                ttk.Label(legend, text=label, foreground=color, padding=(6, 0)).pack(side="left")
-            canvas = tk.Canvas(pane, background="#fbfcfe", highlightthickness=0, height=65)
-            canvas.pack(fill="both", expand=True)
-            canvas.bind("<Configure>", lambda _: self.invalidate_plot())
-            self.canvases.append(canvas)
+        pane = ttk.LabelFrame(self.window, text="機体重心の水平加速度 [m/s²]", padding=(4, 1))
+        pane.pack(fill="both", expand=True, padx=12, pady=(0, 8))
+        legend = ttk.Frame(pane)
+        legend.pack(fill="x", padx=6)
+        ttk.Label(legend, text=f"ローパス {HORIZONTAL_CUTOFF_HZ} Hz").pack(side="left", padx=6)
+        for label, color in reversed(tuple(zip(("前後（前＋）", "左右（左＋）"), COLORS))):
+            ttk.Label(legend, text=label, foreground=color, padding=(6, 0)).pack(side="right")
+        self.canvas = tk.Canvas(pane, background="#fbfcfe", highlightthickness=0)
+        self.canvas.pack(fill="both", expand=True)
+        self.canvas.bind("<Configure>", lambda _: self.invalidate_plot())
         self.update_display()
 
     def invalidate_plot(self):
@@ -102,6 +95,7 @@ class ImuPlot:
 
     def receive(self, basis):
         estimator = ImuEstimate(basis)
+        low_pass = HorizontalLowPass()
         previous = None
         elapsed = 0.0
         missing = 0
@@ -133,8 +127,8 @@ class ImuPlot:
                     estimate = estimator.update(row[11:14], row[14:17],
                                                 accel_clipped=max(map(abs, raw_accel)) >= 32767,
                                                 gyro_clipped=max(map(abs, raw_gyro)) >= 32767)
-                    batch.append((elapsed, raw_accel, raw_gyro, estimate.attitude if estimate else None,
-                                  estimate.acceleration if estimate else None))
+                    horizontal = estimate.horizontal_acceleration() if estimate else None
+                    batch.append((elapsed, low_pass.update(horizontal)))
                     now = time.monotonic()
                     if now >= publish_at:
                         with self.lock:
@@ -162,8 +156,7 @@ class ImuPlot:
             self.status.set(f"{self.message}   連番欠落 {self.missing} / IMU異常累計 {self.errors}")
         if points is not None:
             self.last_drawn = end
-            for column, (canvas, (_, _, floor)) in enumerate(zip(self.canvases, PLOTS), 1):
-                draw_plot(canvas, points, column, floor, end)
+            draw_plot(self.canvas, points, end)
         self.update_job = self.window.after(125, self.update_display)
 
     def close(self):
@@ -173,7 +166,7 @@ class ImuPlot:
         self.on_close()
 
 
-def draw_plot(canvas, points, column, floor, end):
+def draw_plot(canvas, points, end):
     canvas.delete("all")
     width, height = canvas.winfo_width(), canvas.winfo_height()
     if width < 100 or height < 45:
@@ -181,9 +174,9 @@ def draw_plot(canvas, points, column, floor, end):
     left, top, right, bottom = 49, 9, width - 10, height - 20
     right_time = max(HISTORY_SECONDS, end)
     start = right_time - HISTORY_SECONDS
-    series = [(row[0], row[column]) for row in points if row[0] >= start]
+    series = [(at, values) for at, values in points if at >= start]
     peak = max((abs(v) for _, values in series if values is not None for v in values), default=0)
-    limit = max(floor, peak * 1.08)
+    limit = max(1.0, peak * 1.08)
     for fraction in (-1, 0, 1):
         y = top + (1 - fraction) * (bottom - top) / 2
         canvas.create_line(left, y, right, y, fill="#c3cfda" if not fraction else "#e3eaf0")

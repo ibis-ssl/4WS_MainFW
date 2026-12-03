@@ -22,7 +22,7 @@ CANはVIO修正後の2026-10-09に両バスの実機受信とOrion形式の解�
 
 PCのRTT GUIは `uv run main-rtt-gui` で起動し、ST-Linkが1台なら自動接続します。手動操作では接続中のDualSenseを自動検出して優先します。DualSenseの速度上限と外周速度の初期値は各3.00 m/sです。実機SW7に応じた5方向ボタン操作と、単発・連続の上位指令も送れます。速度は最大5 m/s、進行方向は±360°、送信レートは50～200 Hz（初期値50 Hz）。[RTT GUIの起動と操作](doc/atlas_bringup.md#rtt-gui) · [PCツール一覧](Tool/README.md)
 
-RTT GUIの「IMU計測」では、生値・推定姿勢・取り付け位置を補正した重心加速度を表示できます。同じST-Link接続からIMUの公称500 HzデータをCSVに記録するには、RTT GUIを接続した状態で、別のPowerShellから `uv run --locked record-imu-rtt --seconds 15` を実行します。[IMU記録手順](doc/peripherals.md#rttで走行中のimuを記録)
+RTT GUIの「IMU計測」では、取り付け位置を補正して10 Hzのローパスをかけた機体重心の水平加速度を表示できます。同じST-Link接続からIMUの公称500 HzデータをCSVに記録するには、RTT GUIを接続した状態で、別のPowerShellから `uv run --locked record-imu-rtt --seconds 15` を実行します。[IMU記録手順](doc/peripherals.md#rttで走行中のimuを記録)
 
 通常モードの機体制御用入口はTIM6割り込みから500 Hz（2 ms）で呼びます。モーターデバッグの車輪速度制御もこの周期を基準とし、PID演算・CAN送信とUART4の10 Hz状態表示はメインループで実行します。UART4は空白で列幅を揃え、各ページの周期表示を200 byte以内の1行に収めます。`3` の `KICKER` ページでCAN2電源基板の電圧、電流、温度、出力状態、最新Faultを確認できます。
 

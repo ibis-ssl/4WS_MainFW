@@ -12,6 +12,7 @@ LEVER_ARM = (*IMU_POSITION_M[:2], IMU_POSITION_M[2] - CG_HEIGHT_M)
 AXES = ("+X", "-X", "+Y", "-Y", "+Z", "-Z")
 CALIBRATION_SAMPLES = 250
 ALPHA_WEIGHT = 1.0 - math.exp(-2 * math.pi * 25 * SAMPLE_PERIOD)
+HORIZONTAL_CUTOFF_HZ = 10
 
 
 def cross(a, b):
@@ -44,6 +45,40 @@ def multiply(q, p):
 class Estimate:
     attitude: tuple[float, float, float]
     acceleration: tuple[float, float, float] | None
+
+    def horizontal_acceleration(self):
+        if self.acceleration is None:
+            return None
+        # ヨーを除いた回転で水平化し、現在の機体前方・左方を表示軸とする。
+        roll, pitch = map(math.radians, self.attitude[:2])
+        x, y, z = self.acceleration
+        return (math.cos(pitch) * x + math.sin(pitch) * (math.sin(roll) * y + math.cos(roll) * z),
+                math.cos(roll) * y - math.sin(roll) * z)
+
+
+class HorizontalLowPass:
+    """500 Hzの2軸水平加速度を2次Butterworthで平滑化する。"""
+
+    def __init__(self):
+        k = math.tan(math.pi * HORIZONTAL_CUTOFF_HZ * SAMPLE_PERIOD)
+        norm = 1 + math.sqrt(2) * k + k*k
+        self.b = k*k / norm
+        self.a1 = 2 * (k*k - 1) / norm
+        self.a2 = (1 - math.sqrt(2) * k + k*k) / norm
+        self.previous = None
+
+    def update(self, value):
+        if value is None:
+            self.previous = None
+            return None
+        if self.previous is None:
+            self.previous = (value, value, value, value)
+            return value
+        x1, x2, y1, y2 = self.previous
+        output = tuple(self.b * (x + 2 * p + q) - self.a1 * a - self.a2 * b
+                       for x, p, q, a, b in zip(value, x1, x2, y1, y2))
+        self.previous = (value, x1, output, y1)
+        return output
 
 
 class ImuEstimate:
