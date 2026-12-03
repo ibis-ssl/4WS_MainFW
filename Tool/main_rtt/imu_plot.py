@@ -15,6 +15,7 @@ from .imu_transport import IMU_PORT, samples
 
 
 HISTORY_SECONDS = 8
+PLOT_LIMIT_MPS2 = 20
 COLORS = ("#bc4938", "#168068")
 
 
@@ -175,12 +176,11 @@ def draw_plot(canvas, points, end):
     right_time = max(HISTORY_SECONDS, end)
     start = right_time - HISTORY_SECONDS
     series = [(at, values) for at, values in points if at >= start]
-    peak = max((abs(v) for _, values in series if values is not None for v in values), default=0)
-    limit = max(1.0, peak * 1.08)
-    for fraction in (-1, 0, 1):
+    for tick in range(-PLOT_LIMIT_MPS2, PLOT_LIMIT_MPS2 + 1, 10):
+        fraction = tick / PLOT_LIMIT_MPS2
         y = top + (1 - fraction) * (bottom - top) / 2
-        canvas.create_line(left, y, right, y, fill="#c3cfda" if not fraction else "#e3eaf0")
-        canvas.create_text(left - 6, y, anchor="e", text=f"{fraction * limit:.3g}", fill="#526579")
+        canvas.create_line(left, y, right, y, fill="#c3cfda" if not tick else "#e3eaf0")
+        canvas.create_text(left - 6, y, anchor="e", text=str(tick), fill="#526579")
     for mark in range(math.ceil(start), math.floor(right_time) + 1, 2):
         x = left + (mark - start) * (right - left) / HISTORY_SECONDS
         canvas.create_line(x, top, x, bottom, fill="#e3eaf0")
@@ -199,7 +199,9 @@ def draw_plot(canvas, points, end):
                 continue
             extremes = (min(group, key=lambda p: p[1]), max(group, key=lambda p: p[1])) if len(group) > 1 else group
             for t, value in sorted(extremes):
+                # 描画座標だけを縦軸の上下端に収める。
+                fraction = max(-1.0, min(1.0, value / PLOT_LIMIT_MPS2))
                 path.extend((left + (t - start) * (right - left) / HISTORY_SECONDS,
-                             top + (1 - value / limit) * (bottom - top) / 2))
+                             top + (1 - fraction) * (bottom - top) / 2))
         if len(path) >= 4:
             canvas.create_line(*path, fill=color, width=1.2)
