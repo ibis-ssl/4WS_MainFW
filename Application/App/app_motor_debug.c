@@ -80,7 +80,7 @@ typedef struct {
 #define DRIVE_BASE {0.00105f, 0.002f, 0.13f, 0.0000273f, 300.0f, 0.5f}
 /* SCUTのM2006例の指令カウントをAへ換算する。ランプと電流上限はMain側の試験条件。 */
 static const drive_tuning_t drive_default = {.kp = 0.030f, .ki = 0.00030f, .ramp = 300.0f, .current_limit = 0.5f};
-static const float manual_current_limit = 7.5f;
+static const float manual_current_limit = 10.0f;
 /* 旧PI＋FFの比較条件は同じ番号で再現する。 */
 static const drive_tuning_t bench_profiles[] = {
     DRIVE_BASE,

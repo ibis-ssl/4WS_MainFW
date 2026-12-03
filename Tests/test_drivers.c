@@ -1135,7 +1135,7 @@ static void test_rtt_manual(void)
     assert(straight.axes[1].drive_ff_ma == straight.axes[2].drive_ff_ma);
     motor_ticks(35, 4095, true, 3);
     straight = app_motor_debug_snapshot(mock_tick);
-    for (unsigned int i = 0; i < 4U; ++i) { assert(straight.axes[i].drive_command_ma == 7500); }
+    for (unsigned int i = 0; i < 4U; ++i) { assert(straight.axes[i].drive_command_ma == 10000); }
     assert(angle_mrad(0, 0) == 0 && angle_mrad(1, 1) == 0);
     rtt_manual_command(300, 0, 500, 0, false);
     motor_ticks(60, 4095, true, 3);
