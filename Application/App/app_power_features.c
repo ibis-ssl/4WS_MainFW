@@ -47,6 +47,7 @@ bool app_power_features_accept(board_can_bus_t bus, const board_can_frame_t *fra
     if (id == 0x241U) {
         mouse.seen = true;
         mouse.received_ms = frame->received_ms;
+        mouse.samples++;
         mouse.dx = (int16_t)value.integer[0];
         mouse.dy = (int16_t)value.integer[1];
         mouse.quality = (uint16_t)value.integer[2];

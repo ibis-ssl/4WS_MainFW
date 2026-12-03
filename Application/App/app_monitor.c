@@ -1,6 +1,7 @@
 /* 機器取得・表示はmainで行い、500 Hz制御IRQへ待機を持ち込まない。 */
 #include "App/app_monitor.h"
 #include "App/app_oled_pages.h"
+#include "App/app_power_features.h"
 #include "Board/board_time.h"
 #include "Board/board_debug_rtt.h"
 #include "Board/board_user_adc.h"
@@ -11,6 +12,26 @@
 #include <stddef.h>
 volatile app_monitor_status_t app_monitor_status = {.magic = 0x34575331U};
 static uint32_t report_ms, retry_ms;
+static uint32_t mouse_report_ms, mouse_seen, mouse_sequence;
+
+static void record_mouse(uint32_t now)
+{
+    if (!board_debug_rtt_mouse_requested(now) || now - mouse_report_ms < 10U) { return; }
+    app_mouse_status_t mouse;
+    if (!app_power_features_mouse(now, &mouse) || mouse.samples == mouse_seen) { return; }
+    /* CAN通知は全件積算し、最新の受信時刻と累積値を最大100 Hzでスナップショットにする。 */
+    struct {
+        char signature[4];
+        uint32_t sequence;
+        int64_t x, y;
+        uint32_t received_ms;
+        uint16_t quality, reserved;
+    } frame = {"MOU1", ++mouse_sequence, mouse.x_counts, mouse.y_counts, mouse.received_ms, mouse.quality, 0};
+    _Static_assert(sizeof(frame) == 32U, "マウスRTTレコードのサイズ");
+    mouse_report_ms = now;
+    mouse_seen = mouse.samples;
+    board_debug_rtt_write_mouse(&frame, sizeof(frame));
+}
 
 static void record_imu(const imu_status_t *imu)
 {
@@ -32,6 +53,8 @@ void app_monitor_init(void)
     imu_init();
     (void)oled_init();
     report_ms = retry_ms = board_millis();
+    mouse_report_ms = report_ms;
+    mouse_seen = mouse_sequence = 0U;
 }
 void app_monitor_accept(board_can_bus_t bus, const board_can_frame_t *frame, bool decode_orion)
 {
@@ -41,9 +64,11 @@ void app_monitor_accept(board_can_bus_t bus, const board_can_frame_t *frame, boo
 }
 void app_monitor_process(void)
 {
-    imu_process(board_debug_rtt_imu_requested(board_millis()) ? record_imu : NULL);
-    oled_process();
     uint32_t now = board_millis();
+    imu_process(board_debug_rtt_imu_requested(now) ? record_imu : NULL);
+    record_mouse(now);
+    oled_process();
+    now = board_millis();
     oled_status_t display;
     oled_get_status(&display);
     if (!display.ready && (uint32_t)(now - retry_ms) >= 1000U) {

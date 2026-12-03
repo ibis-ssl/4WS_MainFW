@@ -10,24 +10,29 @@ SIGNATURE = b"IMU1"
 RECORD = struct.Struct("<4sIII7hH")
 
 
-def decode(buffer):
-    while len(buffer) >= RECORD.size:
-        start = buffer.find(SIGNATURE)
+def frames(buffer, layout, signature):
+    while len(buffer) >= layout.size:
+        start = buffer.find(signature)
         if start < 0:
-            del buffer[:-(len(SIGNATURE) - 1)]
+            del buffer[:-(len(signature) - 1)]
             break
         if start:
             del buffer[:start]
-        if len(buffer) < RECORD.size:
+        if len(buffer) < layout.size:
             break
-        row = RECORD.unpack_from(buffer)[1:]
-        del buffer[:RECORD.size]
+        row = layout.unpack_from(buffer)[1:]
+        del buffer[:layout.size]
+        yield row
+
+
+def decode(buffer):
+    for row in frames(buffer, RECORD, SIGNATURE):
         accel = tuple(round(value * 9.80665 / 16384, 6) for value in row[3:6])
         gyro = tuple(round(value * 1000 / 32768, 6) for value in row[6:9])
         yield (*row, *accel, *gyro)
 
 
-def samples(link, stopped):
+def samples(link, stopped, decoder=decode, *, sensor="IMU"):
     buffer = bytearray()
     link.settimeout(.05)
 
@@ -37,7 +42,7 @@ def samples(link, stopped):
         except TimeoutError:
             return b""
         if not chunk:
-            raise ConnectionError("IMU RTTが切断されました")
+            raise ConnectionError(f"{sensor} RTTが切断されました")
         return chunk
 
     # 前の接続の残りを掃き、継続要求は1秒以内に更新する。
@@ -50,12 +55,12 @@ def samples(link, stopped):
         while not stopped():
             now = time.monotonic()
             if now - last_sample >= 3.0:
-                raise TimeoutError("IMUサンプルが届きません。Main FWとIMUの状態を確認してください")
+                raise TimeoutError(f"{sensor}サンプルが届きません。Main FWとセンサーの状態を確認してください")
             if now >= next_keep:
                 link.sendall(b"S")
                 next_keep = now + .25
             buffer.extend(receive())
-            for row in decode(buffer):
+            for row in decoder(buffer):
                 last_sample = now
                 yield row
     finally:

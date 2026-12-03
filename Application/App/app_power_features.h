@@ -6,6 +6,7 @@
 typedef struct {
     bool seen;
     uint32_t received_ms;
+    uint32_t samples;
     int16_t dx, dy;
     uint16_t quality;
     int64_t x_counts, y_counts;

@@ -11,5 +11,7 @@ bool board_debug_rtt_read(uint8_t *value);
 void board_debug_rtt_write(const char *line);
 bool board_debug_rtt_imu_requested(uint32_t now);
 void board_debug_rtt_write_imu(const void *data, size_t length);
+bool board_debug_rtt_mouse_requested(uint32_t now);
+void board_debug_rtt_write_mouse(const void *data, size_t length);
 
 #endif

@@ -24,6 +24,8 @@ PCのRTT GUIは `uv run main-rtt-gui` で起動し、ST-Linkが1台なら自動�
 
 RTT GUIの「IMU計測」では、取り付け位置を補正して10 Hzのローパスをかけた機体重心の水平加速度を縦軸±20 m/s²で表示できます。同じST-Link接続からIMUの公称500 HzデータをCSVに記録するには、RTT GUIを接続した状態で、別のPowerShellから `uv run --locked record-imu-rtt --seconds 15` を実行します。[IMU記録手順](doc/peripherals.md#rttで走行中のimuを記録)
 
+RTT GUIの「マウス計測」では、電源基板のマウスによる移動量・速度・加速度を表示できます。[マウス計測手順](doc/peripherals.md#rtt-guiでマウス変位速度加速度を表示)
+
 通常モードの機体制御用入口はTIM6割り込みから500 Hz（2 ms）で呼びます。モーターデバッグの車輪速度制御もこの周期を基準とし、PID演算・CAN送信とUART4の10 Hz状態表示はメインループで実行します。UART4は空白で列幅を揃え、各ページの周期表示を200 byte以内の1行に収めます。`3` の `KICKER` ページでCAN2電源基板の電圧、電流、温度、出力状態、最新Faultを確認できます。
 
 ユーザーコードは`Application/`に配置します。実装仕様とAPIは[基礎ドライバ](doc/drivers.md)、追加機器は[CAN・IMU・OLED](doc/peripherals.md)、配置方針は[コード階層](doc/architecture.md)を参照してください。Main起動時は電源基板とステア2基板へ再起動を要求し、C610へ0 Aを送ります。電源基板には昇圧・キッカーの充電停止を送り、通常給電はCAN2のPowerOnで維持します。起動ブザーは2 kHzで100 ms鳴らします。[起動時の周辺基板リセット](doc/atlas_bringup.md#起動時の周辺基板リセット) · [検証記録](doc/records/README.md)
