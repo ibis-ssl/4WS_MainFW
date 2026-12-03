@@ -2,6 +2,7 @@
 #include "App/app_monitor.h"
 #include "App/app_oled_pages.h"
 #include "Board/board_time.h"
+#include "Board/board_debug_rtt.h"
 #include "Board/board_user_adc.h"
 #include "Board/board_control_timer.h"
 #include "Device/imu.h"
@@ -10,6 +11,22 @@
 #include <stddef.h>
 volatile app_monitor_status_t app_monitor_status = {.magic = 0x34575331U};
 static uint32_t report_ms, retry_ms;
+
+static void record_imu(const imu_status_t *imu)
+{
+    /* ch1の固定長レコード。時刻はFIFO内の順番から2 ms刻みで割り当てた近似値。 */
+    struct {
+        char signature[4];
+        uint32_t sequence, sampled_ms, errors;
+        int16_t accel[3], gyro[3], temperature;
+        uint16_t gyro_z_calibrated;
+    } frame = {"IMU1", imu->samples, imu->sampled_ms, imu->errors,
+               {imu->raw_accel[0], imu->raw_accel[1], imu->raw_accel[2]},
+               {imu->raw_gyro[0], imu->raw_gyro[1], imu->raw_gyro[2]},
+               imu->raw_temperature, imu->gyro_z_calibrated};
+    _Static_assert(sizeof(frame) == 32U, "IMU RTTレコードのサイズ");
+    board_debug_rtt_write_imu(&frame, sizeof(frame));
+}
 void app_monitor_init(void)
 {
     imu_init();
@@ -24,7 +41,7 @@ void app_monitor_accept(board_can_bus_t bus, const board_can_frame_t *frame, boo
 }
 void app_monitor_process(void)
 {
-    imu_process();
+    imu_process(board_debug_rtt_imu_requested(board_millis()) ? record_imu : NULL);
     oled_process();
     uint32_t now = board_millis();
     oled_status_t display;

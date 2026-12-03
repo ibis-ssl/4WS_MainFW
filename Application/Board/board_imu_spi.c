@@ -19,8 +19,8 @@ static bool transfer(uint8_t *tx, uint8_t *rx, uint16_t length)
 }
 bool board_imu_spi_read(uint8_t reg, uint8_t *data, size_t length)
 {
-    if (data == NULL || length == 0U || length > 14U) { return false; }
-    uint8_t tx[15] = {0}, rx[15];
+    if (data == NULL || length == 0U || length > BOARD_IMU_SPI_MAX_READ) { return false; }
+    uint8_t tx[BOARD_IMU_SPI_MAX_READ + 1U] = {0}, rx[BOARD_IMU_SPI_MAX_READ + 1U];
     tx[0] = reg | 0x80U;
     if (!transfer(tx, rx, (uint16_t)(length + 1U))) { return false; }
     memcpy(data, rx + 1, length);

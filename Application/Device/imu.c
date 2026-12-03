@@ -4,7 +4,8 @@
 #include "Board/board_time.h"
 #include <stddef.h>
 #include <string.h>
-enum { SAMPLE_FRESH_MS = 100, GYRO_CAL_SAMPLES = 1000, GYRO_CAL_ABS = 328, GYRO_CAL_SPAN = 66 };
+enum { SAMPLE_FRESH_MS = 100, GYRO_CAL_SAMPLES = 1000, GYRO_CAL_ABS = 328, GYRO_CAL_SPAN = 66,
+       SAMPLE_PERIOD_MS = 2, FIFO_SAMPLE_BYTES = 14, FIFO_CAPACITY_BYTES = 1008 };
 static const float gyro_dps_per_count = 1000.0f / 32768.0f;
 static imu_status_t status;
 static uint32_t phase_ms, poll_ms;
@@ -55,7 +56,22 @@ static void calibrate_gyro_z(uint32_t now)
         status.gyro_z_calibrated = true;
     }
 }
-void imu_process(void)
+static void accept_sample(const uint8_t raw[FIFO_SAMPLE_BYTES], uint32_t sampled_ms)
+{
+    for (unsigned int i = 0; i < 3U; ++i) {
+        status.raw_accel[i] = signed_be(raw + 2U*i);
+        status.raw_gyro[i] = signed_be(raw + 8U + 2U*i);
+        status.accel_mps2[i] = status.raw_accel[i] * (9.80665f / 16384.0f);
+        status.gyro_dps[i] = status.raw_gyro[i] * gyro_dps_per_count;
+    }
+    status.raw_temperature = signed_be(raw + 6);
+    status.temperature_c = status.raw_temperature / 326.8f + 25.0f;
+    calibrate_gyro_z(sampled_ms);
+    if (status.gyro_z_calibrated) { status.gyro_z_corrected_dps = status.gyro_dps[2] - status.gyro_z_bias_dps; }
+    status.sampled_ms = sampled_ms; status.samples++; status.valid = true;
+}
+
+void imu_process(void (*on_sample)(const imu_status_t *))
 {
     uint32_t now = board_millis();
     if (phase == 0U) {
@@ -68,7 +84,7 @@ void imu_process(void)
         if ((uint32_t)(now - phase_ms) < 100U) { return; }
         /* PLLクロック、全軸有効、500 Hz、旧Orionと同じ±2 g・±1000 dps。 */
         const uint8_t settings[][2] = {{0x6B,0x01},{0x6C,0x00},{0x70,0x40},
-            {0x19,0x01},{0x1A,0x01},{0x1B,0x10},{0x1C,0x00},{0x1D,0x01},{0x38,0x01}};
+            {0x19,0x01},{0x1A,0x41},{0x1B,0x10},{0x1C,0x00},{0x1D,0x01},{0x38,0x10},{0x23,0x18}};
         for (unsigned int i = 0; i < sizeof(settings)/sizeof(settings[0]); ++i) {
             if (!board_imu_spi_write(settings[i][0], settings[i][1])) { fail(now); return; }
         }
@@ -81,30 +97,32 @@ void imu_process(void)
     }
     if (phase == 2U) {
         if ((uint32_t)(now - phase_ms) < 100U) { return; }
-        status.ready = true; phase = 3; poll_ms = now - 2U;
+        if (!board_imu_spi_write(0x6A, 0x40)) { fail(now); return; }
+        status.ready = true; phase = 3; phase_ms = now; poll_ms = now - SAMPLE_PERIOD_MS;
     }
-    if ((uint32_t)(now - poll_ms) < 2U) { return; }
+    if ((uint32_t)(now - poll_ms) < SAMPLE_PERIOD_MS) { return; }
     poll_ms = now;
-    uint8_t ready, raw[14];
-    if (!board_imu_spi_read(0x3A, &ready, 1U)) { fail(now); return; }
-    if (!(ready & 1U)) {
+    uint8_t flags, count[2];
+    if (!board_imu_spi_read(0x3A, &flags, 1U) || !board_imu_spi_read(0x72, count, sizeof(count))) { fail(now); return; }
+    unsigned int bytes = ((unsigned int)count[0] << 8U) | count[1];
+    if ((flags & 0x10U) || bytes > FIFO_CAPACITY_BYTES) { fail(now); return; }
+    unsigned int samples = bytes / FIFO_SAMPLE_BYTES;
+    if (samples == 0U) {
         uint32_t age = now - (status.valid ? status.sampled_ms : phase_ms);
         if (age > 1000U) { fail(now); }
         else if (!status.gyro_z_calibrated && age > SAMPLE_FRESH_MS) { status.gyro_z_calibration_samples = 0; }
         return;
     }
-    if (!board_imu_spi_read(0x3B, raw, sizeof(raw))) { fail(now); return; }
-    for (unsigned int i = 0; i < 3U; ++i) {
-        status.raw_accel[i] = signed_be(raw + 2U*i);
-        status.raw_gyro[i] = signed_be(raw + 8U + 2U*i);
-        status.accel_mps2[i] = status.raw_accel[i] * (9.80665f / 16384.0f);
-        status.gyro_dps[i] = status.raw_gyro[i] * gyro_dps_per_count;
+    /* 1回のSPI転送量を制限し、溢れそうな場合もCAN処理へ戻る。 */
+    uint8_t raw[BOARD_IMU_SPI_MAX_READ];
+    unsigned int batch = sizeof(raw) / FIFO_SAMPLE_BYTES;
+    if (batch > samples) { batch = samples; }
+    if (!board_imu_spi_read(0x74, raw, batch * FIFO_SAMPLE_BYTES)) { fail(now); return; }
+    for (unsigned int i = 0; i < batch; ++i) {
+        uint32_t sampled_ms = now - (samples - 1U - i) * SAMPLE_PERIOD_MS;
+        accept_sample(raw + i * FIFO_SAMPLE_BYTES, sampled_ms);
+        if (on_sample != NULL) { on_sample(&status); }
     }
-    status.raw_temperature = signed_be(raw + 6);
-    status.temperature_c = status.raw_temperature / 326.8f + 25.0f;
-    calibrate_gyro_z(now);
-    if (status.gyro_z_calibrated) { status.gyro_z_corrected_dps = status.gyro_dps[2] - status.gyro_z_bias_dps; }
-    status.sampled_ms = now; status.samples++; status.valid = true;
 }
 bool imu_get_status(imu_status_t *out)
 {

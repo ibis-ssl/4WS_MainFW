@@ -14,6 +14,6 @@ typedef struct {
     float gyro_z_bias_dps, gyro_z_corrected_dps;
 } imu_status_t;
 void imu_init(void);
-void imu_process(void);
+void imu_process(void (*on_sample)(const imu_status_t *));
 bool imu_get_status(imu_status_t *out);
 #endif

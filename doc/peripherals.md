@@ -27,14 +27,26 @@ IDの用途・バイト配置・型・単位の正本は[Orion CAN契約](../spe
 `Board/board_imu_spi`がSPI1（PA5/6/7）とPA4の`SPI_IMU_CS`を使用する。旧OrionのSPI1 Mode 0・CS Low選択を採用し、WHO_AM_Iの0x12を確認してから設定する。旧コードのコメントにある0x68は期待値として使用しない。[TDKのデータシート](https://invensense.tdk.com/wp-content/uploads/2020/11/DS-000176-ICM-20602-v1.1.pdf)を参照。
 
 - `imu_init()`は状態を初期化し、`imu_process()`がmainで識別、リセット、100 ms待機、設定と読戻し、100 ms待機、取得を進める。
-- 加速度±2 g、角速度±1000 dps。DLPF設定1、SMPLRT_DIV=1でセンサーの指定出力周期は500 Hz。mainでは2 ms以上の間隔でdata-readyを確認し、0x3Bから14 byteを一括取得する。
+- 加速度±2 g、角速度±1000 dps。DLPF設定1、SMPLRT_DIV=1でセンサーの指定出力周期は500 Hz。センサー内FIFOに加速度3軸・温度・角速度3軸を14 byteずつ格納し、mainは2 ms以上の間隔で最大8点をまとめて読み出す。
 - 加速度はm/s²、角速度はdeg/s、温度は`raw / 326.8 + 25` °C。既存の生値と換算値はセンサー座標系の未補正値。補正後のZ軸角速度は `gyro_z_corrected_dps` で別途取得でき、`valid` と `gyro_z_calibrated` がともに有効なときに使用する。
 - 起動・センサー再初期化時は、Orionと同様に静止中のジャイロZ軸の平均をバイアスとして求める。設定後の新規サンプルを1,000点蓄積する（500 Hzで約2秒）。Z軸の絶対値が約10 deg/s、蓄積中の最大値と最小値の差が約2 deg/s、または取得間隔が100 msを超えると蓄積をやり直す。校正中もmainのCAN処理とIMUの生値取得を続ける。ゆっくりした一定の旋回は検出できないため、校正完了までは機体を静止させる。
 - 最終取得から100 ms超は`imu_get_status()`のvalidをfalseにする。識別・転送・設定読戻し失敗は無効化し、1秒後に再試行。data-readyが1秒超停止した場合も再初期化する。
-- SPI転送は2 msの有限タイムアウト、main専用。main遅延時は最新値を取得し、FIFOによる全500サンプルの保存は行わない。実際の取得頻度はOLED・CAN負荷に依存する。
+- SPI転送は2 msの有限タイムアウト、main専用。FIFOが満杯で新規サンプルを書けずオーバーフローを検出した場合、取得を無効にして異常回数を加算し再初期化する。モニター画面には最新値を渡し、RTT記録中はFIFOから回収した各サンプルを配信する。
 - 現行FSYNCは入力として維持し、旧ソースのGPIO出力操作は移植しない。IMUのINT端子やFSYNCをIRQ入力として使用しない。
 
 `.ioc`と生成SPI1初期値の16分周（10.625 MHz）は変更せず、Boardが動作開始時に32分周（5.3125 MHz）へ再設定する。ICM-20602のSPI上限10 MHzを超えないための実行時設定である。生成コードは変更していない。CubeMX再生成後も`Application/`、ルートCMakeの登録、USER CODE内のApp呼出しを保持すれば適用される。
+
+### RTTで走行中のIMUを記録
+
+対応するMain FWを書き込み、`uv run main-rtt-gui` を起動し直してST-Linkへ接続する。走行操作はGUIで行い、別のPowerShellから同じOpenOCDのIMU専用ch1へ接続して記録する。
+
+```powershell
+uv run --locked record-imu-rtt --seconds 15 --output build/hardware/imu-run.csv
+```
+
+`--seconds` の既定は10秒。`--output` を省略すると `build/hardware/` に時刻付きCSVを新規作成する。GUIを使わない場合は `--serial STLINK_SERIAL` を指定するとツールがOpenOCDを起動する。既存GUIと併用する場合は `--serial` を省略する。OpenOCDのローカルTCPは操作用ch0と記録用ch1（19031）を公開する。記録ツールはch1の配信開始・終了だけを要求し、走行指令を送らない。
+
+CSVには連番、Main起動からの推定時刻 `main_ms_est`、IMU異常累計、加速度・角速度・温度の生値、加速度のm/s²換算値と角速度のdeg/s換算値を記録する。推定時刻はFIFOを回収した時刻と2 msの公称間隔から計算する。サンプル間隔の解析には連番も併用する。加速度はセンサー座標の比力で、機体軸への変換と重力補正は後処理で行う。記録終了時には取得レートと連番欠落、IMU異常の変化を表示する。停止実機で測った取得レートと走行時の未確認項目は検証記録を参照する。[500 Hz RTT記録の確認](records/2026-12/imu_rtt_500hz_20261204.md)
 
 ## マウスセンサー単独のオドメトリ
 

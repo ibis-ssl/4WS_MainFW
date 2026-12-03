@@ -86,6 +86,8 @@ static const char *rtt_input = "";
 static char rtt_output[192];
 
 void board_debug_rtt_init(void) {}
+bool board_debug_rtt_imu_requested(uint32_t now) { (void)now; return false; }
+void board_debug_rtt_write_imu(const void *data, size_t length) { (void)data; (void)length; }
 bool board_debug_rtt_read(uint8_t *value)
 {
     if (*rtt_input == '\0') { return false; }
