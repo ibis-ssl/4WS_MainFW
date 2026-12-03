@@ -15,6 +15,7 @@ from tkinter import ttk
 from ui_shared.velocity_pad import VelocityPad
 
 from .dualsense import DualSense, Intent, PadControl
+from .imu_plot import ImuPlot
 from .main_rtt_gui_transport import (
     Command, DEFAULT_MANUAL_ACCEL, DEFAULT_MANUAL_LIMIT, MANUAL_MODE, MAX_MANUAL_ACCEL,
     MAX_OMEGA, MAX_TRANSLATION, MIN_MANUAL_ACCEL, MIN_MANUAL_LIMIT,
@@ -54,6 +55,7 @@ class Console:
         self.searching = False
         self.discovery_events = SimpleQueue()
         self.client = None
+        self.imu_plot = None
         self.retiring = None
         self.retry_due = None
         self.retry_attempt = 0
@@ -143,6 +145,8 @@ class Console:
         self.search_button.pack(side="left", padx=(0, 5))
         self.connect_button = ttk.Button(bar, text="接続", command=self.connect)
         self.connect_button.pack(side="left")
+        self.imu_button = ttk.Button(bar, text="IMU計測", command=self.open_imu_plot)
+        self.imu_button.pack(side="left", padx=(6, 0))
         ttk.Label(bar, textvariable=self.status).pack(side="left", padx=10)
 
         panes = ttk.Frame(window)
@@ -588,7 +592,17 @@ class Console:
             self.once += 1
             self.refresh()
 
+    def open_imu_plot(self):
+        if self.imu_plot is None:
+            self.imu_plot = ImuPlot(self.root, self.close_imu_plot)
+        else:
+            self.imu_plot.window.lift()
+
+    def close_imu_plot(self):
+        self.imu_plot = None
+
     def controls(self):
+        self.imu_button.configure(state="normal" if self.online else "disabled")
         manual = self.previous_command_mode == MANUAL_MODE
         gamepad = self.gamepad_active
         manual_available = self.mode == 2 and self.manual_limit_supported
@@ -669,6 +683,8 @@ class Console:
         self.controls()
 
     def disconnect(self, error=False):
+        if self.imu_plot is not None:
+            self.imu_plot.stop()
         if self.online_since is not None and time.monotonic() - self.online_since >= 5:
             self.retry_attempt = 0
         self.online_since = None
@@ -799,6 +815,8 @@ class Console:
         self.root.after(30, self.poll)
 
     def close(self):
+        if self.imu_plot is not None:
+            self.imu_plot.close()
         self.disconnect()
         if self.gamepad_device:
             self.gamepad_device.close()

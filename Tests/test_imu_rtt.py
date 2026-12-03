@@ -6,7 +6,8 @@ import socket
 from threading import Thread
 import unittest
 
-from main_diagnostics.record_imu_rtt import RECORD, SIGNATURE, record
+from main_diagnostics.record_imu_rtt import record
+from main_rtt.imu_transport import RECORD, SIGNATURE
 
 
 class ImuRttTest(unittest.TestCase):
