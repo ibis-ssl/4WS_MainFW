@@ -15,9 +15,7 @@ from tkinter import ttk
 from ui_shared.velocity_pad import VelocityPad
 
 from .dualsense import DualSense, Intent, PadControl
-from .imu_plot import ImuPlot
-from .mouse_plot import MousePlot
-from .wheel_plot import WheelPlot
+from .measurement_window import MeasurementWindow
 from .main_rtt_gui_transport import (
     Command, DEFAULT_MANUAL_ACCEL, DEFAULT_MANUAL_LIMIT, MANUAL_MODE, MAX_MANUAL_ACCEL,
     MAX_OMEGA, MAX_TRANSLATION, MIN_MANUAL_ACCEL, MIN_MANUAL_LIMIT,
@@ -57,9 +55,7 @@ class Console:
         self.searching = False
         self.discovery_events = SimpleQueue()
         self.client = None
-        self.imu_plot = None
-        self.mouse_plot = None
-        self.wheel_plot = None
+        self.measurement = None
         self.retiring = None
         self.retry_due = None
         self.retry_attempt = 0
@@ -149,12 +145,8 @@ class Console:
         self.search_button.pack(side="left", padx=(0, 5))
         self.connect_button = ttk.Button(bar, text="接続", command=self.connect)
         self.connect_button.pack(side="left")
-        self.imu_button = ttk.Button(bar, text="IMU計測", command=self.open_imu_plot)
-        self.imu_button.pack(side="left", padx=(6, 0))
-        self.mouse_button = ttk.Button(bar, text="マウス計測", command=self.open_mouse_plot)
-        self.mouse_button.pack(side="left", padx=(4, 0))
-        self.wheel_button = ttk.Button(bar, text="車輪計測", command=self.open_wheel_plot)
-        self.wheel_button.pack(side="left", padx=(4, 0))
+        self.measurement_button = ttk.Button(bar, text="計測", command=self.open_measurement)
+        self.measurement_button.pack(side="left", padx=(6, 0))
         ttk.Label(bar, textvariable=self.status).pack(side="left", padx=10)
 
         panes = ttk.Frame(window)
@@ -603,37 +595,17 @@ class Console:
             self.once += 1
             self.refresh()
 
-    def open_imu_plot(self):
-        if self.imu_plot is None:
-            self.imu_plot = ImuPlot(self.root, self.close_imu_plot)
+    def open_measurement(self):
+        if self.measurement is None:
+            self.measurement = MeasurementWindow(self.root, self.close_measurement, lambda: self.online)
         else:
-            self.imu_plot.window.lift()
+            self.measurement.window.lift()
 
-    def close_imu_plot(self):
-        self.imu_plot = None
-
-    def open_mouse_plot(self):
-        if self.mouse_plot is None:
-            self.mouse_plot = MousePlot(self.root, self.close_mouse_plot)
-        else:
-            self.mouse_plot.window.lift()
-
-    def close_mouse_plot(self):
-        self.mouse_plot = None
-
-    def open_wheel_plot(self):
-        if self.wheel_plot is None:
-            self.wheel_plot = WheelPlot(self.root, self.close_wheel_plot)
-        else:
-            self.wheel_plot.window.lift()
-
-    def close_wheel_plot(self):
-        self.wheel_plot = None
+    def close_measurement(self):
+        self.measurement = None
 
     def controls(self):
-        self.imu_button.configure(state="normal" if self.online else "disabled")
-        self.mouse_button.configure(state="normal" if self.online else "disabled")
-        self.wheel_button.configure(state="normal" if self.online else "disabled")
+        self.measurement_button.configure(state="normal" if self.online else "disabled")
         manual = self.previous_command_mode == MANUAL_MODE
         gamepad = self.gamepad_active
         manual_available = self.mode == 2 and self.manual_limit_supported
@@ -714,12 +686,8 @@ class Console:
         self.controls()
 
     def disconnect(self, error=False):
-        if self.imu_plot is not None:
-            self.imu_plot.stop()
-        if self.mouse_plot is not None:
-            self.mouse_plot.stop()
-        if self.wheel_plot is not None:
-            self.wheel_plot.stop()
+        if self.measurement is not None:
+            self.measurement.stop()
         if self.online_since is not None and time.monotonic() - self.online_since >= 5:
             self.retry_attempt = 0
         self.online_since = None
@@ -850,12 +818,8 @@ class Console:
         self.root.after(30, self.poll)
 
     def close(self):
-        if self.imu_plot is not None:
-            self.imu_plot.close()
-        if self.mouse_plot is not None:
-            self.mouse_plot.close()
-        if self.wheel_plot is not None:
-            self.wheel_plot.close()
+        if self.measurement is not None:
+            self.measurement.close()
         self.disconnect()
         if self.gamepad_device:
             self.gamepad_device.close()

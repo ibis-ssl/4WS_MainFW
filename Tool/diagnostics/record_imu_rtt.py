@@ -10,18 +10,13 @@ import socket
 from threading import Event
 import time
 
-from main_rtt.imu_transport import IMU_PORT, samples
+from main_rtt.imu_transport import IMU_FIELDS, IMU_PORT, samples
 from main_rtt.stlink import open_main_rtt
-
-
-FIELDS = ("sequence", "main_ms_est", "imu_errors", "ax_raw", "ay_raw", "az_raw",
-          "gx_raw", "gy_raw", "gz_raw", "temp_raw", "gyro_z_calibrated",
-          "ax_m_s2", "ay_m_s2", "az_m_s2", "gx_deg_s", "gy_deg_s", "gz_deg_s")
 
 
 def record(link, output, seconds):
     writer = csv.writer(output)
-    writer.writerow(FIELDS)
+    writer.writerow(IMU_FIELDS)
     count = missing = error_changes = 0
     previous = first_ms = last_ms = deadline = None
     with closing(samples(link, lambda: deadline is not None and time.monotonic() >= deadline)) as incoming:

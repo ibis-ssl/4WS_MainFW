@@ -1,4 +1,4 @@
-"""RTT ch1からIMUを取得し、機体重心の水平加速度を表示するTkウィンドウ。"""
+"""RTT ch1からIMUを取得し、機体重心の水平加速度を表示・記録する。"""
 
 from collections import deque
 from contextlib import closing
@@ -11,7 +11,8 @@ from tkinter import ttk
 
 from .imu_estimate import (AXES, HORIZONTAL_CUTOFF_HZ, SAMPLE_PERIOD, HorizontalLowPass,
                            ImuEstimate, sensor_to_body)
-from .imu_transport import IMU_PORT, samples
+from .imu_transport import IMU_FIELDS, IMU_PORT, samples
+from .measurement_log import measurement_csv
 
 
 HISTORY_SECONDS = 8
@@ -20,13 +21,8 @@ COLORS = ("#bc4938", "#168068")
 
 
 class ImuPlot:
-    def __init__(self, root, on_close):
-        self.window = tk.Toplevel(root)
-        self.window.title("4WS · IMU計測")
-        self.window.geometry("875x460")
-        self.window.minsize(650, 335)
-        self.on_close = on_close
-        self.window.protocol("WM_DELETE_WINDOW", self.close)
+    def __init__(self, parent):
+        self.frame = ttk.Frame(parent)
         self.points = deque(maxlen=4250)
         self.lock = Lock()
         self.finished = Event()
@@ -36,12 +32,8 @@ class ImuPlot:
         self.missing = self.errors = 0
         self.last_drawn = None
 
-        controls = ttk.Frame(self.window, padding=(12, 8))
+        controls = ttk.Frame(self.frame, padding=(12, 8))
         controls.pack(fill="x")
-        self.start_button = ttk.Button(controls, text="表示開始", command=self.start)
-        self.start_button.pack(side="left", padx=(0, 4))
-        self.stop_button = ttk.Button(controls, text="表示停止", command=self.stop)
-        self.stop_button.pack(side="left", padx=(0, 4))
         self.cal_button = ttk.Button(controls, text="静止再校正", command=self.recalibration.set)
         self.cal_button.pack(side="left", padx=(0, 14))
         ttk.Label(controls, text="対応するセンサー軸").pack(side="left")
@@ -53,12 +45,12 @@ class ImuPlot:
             box.pack(side="left")
             self.axis_boxes.append(box)
 
-        info = ttk.Frame(self.window, padding=(12, 0, 12, 5))
+        info = ttk.Frame(self.frame, padding=(12, 0, 12, 5))
         info.pack(fill="x")
-        self.status = tk.StringVar(master=self.window)
+        self.status = tk.StringVar(master=self.frame)
         ttk.Label(info, textvariable=self.status).pack(side="left")
         ttk.Label(info, text="重心 → IMU  前50 / 左55 / 上60 mm").pack(side="right")
-        pane = ttk.LabelFrame(self.window, text="機体重心の水平加速度 [m/s²]", padding=(4, 1))
+        pane = ttk.LabelFrame(self.frame, text="機体重心の水平加速度 [m/s²]", padding=(4, 1))
         pane.pack(fill="both", expand=True, padx=12, pady=(0, 8))
         legend = ttk.Frame(pane)
         legend.pack(fill="x", padx=6)
@@ -68,33 +60,32 @@ class ImuPlot:
         self.canvas = tk.Canvas(pane, background="#fbfcfe", highlightthickness=0)
         self.canvas.pack(fill="both", expand=True)
         self.canvas.bind("<Configure>", lambda _: self.invalidate_plot())
-        self.update_display()
 
     def invalidate_plot(self):
         self.last_drawn = None
 
-    def start(self):
-        if self.worker is not None and self.worker.is_alive():
-            return
+    def start(self, path):
+        axes = tuple(box.get() for box in self.axis_boxes)
         try:
-            basis = sensor_to_body(tuple(box.get() for box in self.axis_boxes))
+            basis = sensor_to_body(axes)
         except ValueError as error:
             self.message = str(error)
-            return
+            return False
         self.finished.clear()
         self.recalibration.clear()
         with self.lock:
             self.points.clear()
             self.missing = self.errors = 0
             self.message = "IMU RTTに接続中"
-        self.worker = Thread(target=self.receive, args=(basis,), daemon=True)
+        self.worker = Thread(target=self.receive, args=(basis, axes, path))
         self.worker.start()
         self.invalidate_plot()
+        return True
 
     def stop(self):
         self.finished.set()
 
-    def receive(self, basis):
+    def receive(self, basis, axes, path):
         estimator = ImuEstimate(basis)
         low_pass = HorizontalLowPass()
         previous = None
@@ -104,7 +95,10 @@ class ImuPlot:
         publish_at = time.monotonic()
         message = "表示停止"
         try:
-            with (socket.create_connection(("127.0.0.1", IMU_PORT), timeout=1.0) as link,
+            fields = (*IMU_FIELDS, "elapsed_s", "forward_m_s2", "left_m_s2", "forward_sensor_axis",
+                      "left_sensor_axis", "up_sensor_axis", "rtt_missing")
+            with (measurement_csv(path, fields) as write,
+                  socket.create_connection(("127.0.0.1", IMU_PORT), timeout=1.0) as link,
                   closing(samples(link, self.finished.is_set)) as stream):
                 for row in stream:
                     sequence, main_ms, errors = row[:3]
@@ -129,7 +123,9 @@ class ImuPlot:
                                                 accel_clipped=max(map(abs, raw_accel)) >= 32767,
                                                 gyro_clipped=max(map(abs, raw_gyro)) >= 32767)
                     horizontal = estimate.horizontal_acceleration() if estimate else None
-                    batch.append((elapsed, low_pass.update(horizontal)))
+                    result = low_pass.update(horizontal)
+                    batch.append((elapsed, result))
+                    write((*row, elapsed, *(result or (None, None)), *axes, missing))
                     now = time.monotonic()
                     if now >= publish_at:
                         with self.lock:
@@ -144,11 +140,9 @@ class ImuPlot:
                 self.points.extend(batch)
                 self.message = message
 
-    def update_display(self):
+    def refresh(self):
         active = self.worker is not None and self.worker.is_alive()
-        self.start_button.configure(state="disabled" if active else "normal")
-        for button in (self.stop_button, self.cal_button):
-            button.configure(state="normal" if active else "disabled")
+        self.cal_button.configure(state="normal" if active else "disabled")
         for box in self.axis_boxes:
             box.configure(state="disabled" if active else "readonly")
         with self.lock:
@@ -158,13 +152,6 @@ class ImuPlot:
         if points is not None:
             self.last_drawn = end
             draw_plot(self.canvas, points, end)
-        self.update_job = self.window.after(125, self.update_display)
-
-    def close(self):
-        self.stop()
-        self.window.after_cancel(self.update_job)
-        self.window.destroy()
-        self.on_close()
 
 
 def draw_plot(canvas, points, end, *, limit=PLOT_LIMIT_MPS2):

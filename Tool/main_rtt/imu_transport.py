@@ -8,6 +8,9 @@ import time
 IMU_PORT = 19031
 SIGNATURE = b"IMU1"
 RECORD = struct.Struct("<4sIII7hH")
+IMU_FIELDS = ("sequence", "main_ms_est", "imu_errors", "ax_raw", "ay_raw", "az_raw",
+              "gx_raw", "gy_raw", "gz_raw", "temp_raw", "gyro_z_calibrated",
+              "ax_m_s2", "ay_m_s2", "az_m_s2", "gx_deg_s", "gy_deg_s", "gz_deg_s")
 
 
 def frames(buffer, layout, signature):

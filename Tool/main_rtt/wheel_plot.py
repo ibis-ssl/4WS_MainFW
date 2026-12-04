@@ -11,6 +11,7 @@ from tkinter import ttk
 
 from .imu_plot import COLORS, draw_plot
 from .imu_transport import frames, samples
+from .measurement_log import measurement_csv
 
 
 WHEEL_PORT = 19033
@@ -45,13 +46,8 @@ class WheelAcceleration:
 
 
 class WheelPlot:
-    def __init__(self, root, on_close):
-        self.window = tk.Toplevel(root)
-        self.window.title("4WS · 車輪計測")
-        self.window.geometry("800x420")
-        self.window.minsize(520, 300)
-        self.window.protocol("WM_DELETE_WINDOW", self.close)
-        self.on_close = on_close
+    def __init__(self, parent):
+        self.frame = ttk.Frame(parent)
         self.points = deque(maxlen=1000)
         self.lock = Lock()
         self.finished = Event()
@@ -59,16 +55,12 @@ class WheelPlot:
         self.last_drawn = None
         self.message = "全輪の操舵校正後に、表示を開始してください"
 
-        bar = ttk.Frame(self.window, padding=10)
+        bar = ttk.Frame(self.frame, padding=10)
         bar.pack(fill="x")
-        self.start_button = ttk.Button(bar, text="表示開始", command=self.start)
-        self.start_button.pack(side="left")
-        self.stop_button = ttk.Button(bar, text="表示停止", command=self.stop)
-        self.stop_button.pack(side="left", padx=(5, 10))
-        self.status = tk.StringVar(master=self.window)
+        self.status = tk.StringVar(master=self.frame)
         ttk.Label(bar, textvariable=self.status).pack(side="left")
 
-        pane = ttk.LabelFrame(self.window, text="車輪回転数からの推定加速度 [m/s²]", padding=5)
+        pane = ttk.LabelFrame(self.frame, text="車輪回転数からの推定加速度 [m/s²]", padding=5)
         pane.pack(fill="both", expand=True, padx=10, pady=(0, 8))
         legend = ttk.Frame(pane)
         legend.pack(fill="x")
@@ -78,31 +70,31 @@ class WheelPlot:
         self.canvas = tk.Canvas(pane, background="#fbfcfe", highlightthickness=0)
         self.canvas.pack(fill="both", expand=True)
         self.canvas.bind("<Configure>", self.resize)
-        self.refresh()
 
     def resize(self, _event):
         self.last_drawn = None
 
-    def start(self):
-        if self.worker and self.worker.is_alive():
-            return
+    def start(self, path):
         with self.lock:
             self.points.clear()
             self.message = "車輪RTTに接続中"
         self.last_drawn = None
         self.finished.clear()
-        self.worker = Thread(target=self.receive, daemon=True)
+        self.worker = Thread(target=self.receive, args=(path,))
         self.worker.start()
+        return True
 
     def stop(self):
         self.finished.set()
 
-    def receive(self):
+    def receive(self, path):
         wheel = WheelAcceleration()
         origin = None
         message = "表示停止"
         try:
-            with (socket.create_connection(("127.0.0.1", WHEEL_PORT), timeout=1.0) as link,
+            fields = ("main_ms", "valid", "vx_m_s", "vy_m_s", "yaw_rad_s", "elapsed_s", "ax_m_s2", "ay_m_s2")
+            with (measurement_csv(path, fields) as write,
+                  socket.create_connection(("127.0.0.1", WHEEL_PORT), timeout=1.0) as link,
                   closing(samples(link, self.finished.is_set, decode_wheel, sensor="車輪")) as stream):
                 for timestamp, valid, vx, vy, yaw in stream:
                     if origin is None:
@@ -111,6 +103,8 @@ class WheelPlot:
                     if elapsed >= 0x80000000:
                         raise RuntimeError("Mainの時刻が戻りました")
                     result = wheel.update(timestamp, valid, vx, vy, yaw)
+                    write((timestamp, valid, vx if valid else None, vy if valid else None, yaw if valid else None,
+                           elapsed * .001, *(result or (None, None))))
                     with self.lock:
                         self.points.append((elapsed * .001, result))
                         self.message = "測定中" if valid else "車輪帰還・操舵校正待ち"
@@ -121,9 +115,6 @@ class WheelPlot:
                 self.message = message
 
     def refresh(self):
-        active = self.worker is not None and self.worker.is_alive()
-        self.start_button.configure(state="disabled" if active else "normal")
-        self.stop_button.configure(state="normal" if active else "disabled")
         with self.lock:
             end = self.points[-1][0] if self.points else 0.0
             points = tuple(self.points) if end != self.last_drawn else None
@@ -131,10 +122,3 @@ class WheelPlot:
         if points is not None:
             self.last_drawn = end
             draw_plot(self.canvas, points, end)
-        self.update_job = self.window.after(125, self.refresh)
-
-    def close(self):
-        self.stop()
-        self.window.after_cancel(self.update_job)
-        self.window.destroy()
-        self.on_close()
