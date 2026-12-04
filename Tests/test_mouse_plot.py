@@ -2,25 +2,16 @@
 
 import unittest
 
-from main_rtt.mouse_plot import MOUSE_FRAME, WHEEL_FRAME, MouseMotion, WheelAcceleration, decode_odometry
+from main_rtt.mouse_plot import MOUSE_FRAME, MouseMotion, decode_mouse
 
 
 class MouseMotionTests(unittest.TestCase):
     def test_frame_keeps_signed_64_bit_counts_through_split_receive(self):
         encoded = MOUSE_FRAME.pack(b"MOU1", 2, -2**35, 2**40, 4100, 123, 0)
         buffer = bytearray(encoded[:13])
-        self.assertEqual(list(decode_odometry(buffer)), [])
-        buffer.extend(encoded[13:] + WHEEL_FRAME.pack(b"WHL1", 4101, 1, 1.0, -2.0, 3.0))
-        self.assertEqual(list(decode_odometry(buffer)), [(b"MOU1", (2, -2**35, 2**40, 4100, 123, 0)),
-                                                         (b"WHL1", (4101, 1, 1.0, -2.0, 3.0))])
-
-    def test_wheel_acceleration_adds_rotating_frame_term(self):
-        motion = WheelAcceleration()
-        self.assertIsNone(motion.update(0, 1, 2.0, 0.0, 3.0))
-        self.assertEqual(motion.update(10, 1, 2.0, 0.0, 3.0), (0.0, 6.0))
-        self.assertIsNone(motion.update(20, 0, 2.0, 0.0, 3.0))
-        self.assertIsNone(motion.update(30, 1, 2.0, 0.0, 3.0))
-        self.assertIsNone(motion.update(300, 1, 2.0, 0.0, 3.0))
+        self.assertEqual(list(decode_mouse(buffer)), [])
+        buffer.extend(encoded[13:])
+        self.assertEqual(list(decode_mouse(buffer)), [(2, -2**35, 2**40, 4100, 123, 0)])
 
     def test_displacement_and_velocity_use_actual_interval_and_wrap(self):
         motion = MouseMotion(.1)

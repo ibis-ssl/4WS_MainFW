@@ -17,6 +17,7 @@ from ui_shared.velocity_pad import VelocityPad
 from .dualsense import DualSense, Intent, PadControl
 from .imu_plot import ImuPlot
 from .mouse_plot import MousePlot
+from .wheel_plot import WheelPlot
 from .main_rtt_gui_transport import (
     Command, DEFAULT_MANUAL_ACCEL, DEFAULT_MANUAL_LIMIT, MANUAL_MODE, MAX_MANUAL_ACCEL,
     MAX_OMEGA, MAX_TRANSLATION, MIN_MANUAL_ACCEL, MIN_MANUAL_LIMIT,
@@ -58,6 +59,7 @@ class Console:
         self.client = None
         self.imu_plot = None
         self.mouse_plot = None
+        self.wheel_plot = None
         self.retiring = None
         self.retry_due = None
         self.retry_attempt = 0
@@ -151,6 +153,8 @@ class Console:
         self.imu_button.pack(side="left", padx=(6, 0))
         self.mouse_button = ttk.Button(bar, text="マウス計測", command=self.open_mouse_plot)
         self.mouse_button.pack(side="left", padx=(4, 0))
+        self.wheel_button = ttk.Button(bar, text="車輪計測", command=self.open_wheel_plot)
+        self.wheel_button.pack(side="left", padx=(4, 0))
         ttk.Label(bar, textvariable=self.status).pack(side="left", padx=10)
 
         panes = ttk.Frame(window)
@@ -617,9 +621,19 @@ class Console:
     def close_mouse_plot(self):
         self.mouse_plot = None
 
+    def open_wheel_plot(self):
+        if self.wheel_plot is None:
+            self.wheel_plot = WheelPlot(self.root, self.close_wheel_plot)
+        else:
+            self.wheel_plot.window.lift()
+
+    def close_wheel_plot(self):
+        self.wheel_plot = None
+
     def controls(self):
         self.imu_button.configure(state="normal" if self.online else "disabled")
         self.mouse_button.configure(state="normal" if self.online else "disabled")
+        self.wheel_button.configure(state="normal" if self.online else "disabled")
         manual = self.previous_command_mode == MANUAL_MODE
         gamepad = self.gamepad_active
         manual_available = self.mode == 2 and self.manual_limit_supported
@@ -704,6 +718,8 @@ class Console:
             self.imu_plot.stop()
         if self.mouse_plot is not None:
             self.mouse_plot.stop()
+        if self.wheel_plot is not None:
+            self.wheel_plot.stop()
         if self.online_since is not None and time.monotonic() - self.online_since >= 5:
             self.retry_attempt = 0
         self.online_since = None
@@ -838,6 +854,8 @@ class Console:
             self.imu_plot.close()
         if self.mouse_plot is not None:
             self.mouse_plot.close()
+        if self.wheel_plot is not None:
+            self.wheel_plot.close()
         self.disconnect()
         if self.gamepad_device:
             self.gamepad_device.close()

@@ -13,10 +13,11 @@
 #include <stddef.h>
 volatile app_monitor_status_t app_monitor_status = {.magic = 0x34575331U};
 static uint32_t report_ms, retry_ms;
-static uint32_t mouse_report_ms, mouse_seen, mouse_sequence;
+static uint32_t mouse_report_ms, mouse_seen, mouse_sequence, wheel_report_ms;
 
 static void record_mouse(uint32_t now)
 {
+    if (!board_debug_rtt_mouse_requested(now) || now - mouse_report_ms < 10U) { return; }
     app_mouse_status_t mouse;
     if (!app_power_features_mouse(now, &mouse) || mouse.samples == mouse_seen) { return; }
     /* CAN通知は全件積算し、最新の受信時刻と累積値を最大100 Hzでスナップショットにする。 */
@@ -28,16 +29,15 @@ static void record_mouse(uint32_t now)
         uint16_t quality, reserved;
     } frame = {"MOU1", ++mouse_sequence, mouse.x_counts, mouse.y_counts, mouse.received_ms, mouse.quality, 0};
     _Static_assert(sizeof(frame) == 32U, "マウスRTTレコードのサイズ");
+    mouse_report_ms = now;
     mouse_seen = mouse.samples;
     board_debug_rtt_write_mouse(&frame, sizeof(frame));
 }
 
-static void record_odometry(uint32_t now)
+static void record_wheel(uint32_t now)
 {
-    if (!board_debug_rtt_mouse_requested(now) || now - mouse_report_ms < 10U) { return; }
-    mouse_report_ms = now;
-    record_mouse(now);
-    /* マウス未受信時も、車輪の有効性と計測値は独立して送る。 */
+    if (!board_debug_rtt_wheel_requested(now) || now - wheel_report_ms < 10U) { return; }
+    wheel_report_ms = now;
     struct {
         char signature[4];
         uint32_t timestamp_ms, valid;
@@ -45,7 +45,7 @@ static void record_odometry(uint32_t now)
     } frame = {.signature = "WHL1", .timestamp_ms = now};
     _Static_assert(sizeof(frame) == 24U, "車輪RTTレコードのサイズ");
     frame.valid = app_motor_wheel_motion(now, &frame.motion);
-    board_debug_rtt_write_mouse(&frame, sizeof(frame));
+    board_debug_rtt_write_wheel(&frame, sizeof(frame));
 }
 
 static void record_imu(const imu_status_t *imu)
@@ -68,7 +68,7 @@ void app_monitor_init(void)
     imu_init();
     (void)oled_init();
     report_ms = retry_ms = board_millis();
-    mouse_report_ms = report_ms;
+    mouse_report_ms = wheel_report_ms = report_ms;
     mouse_seen = mouse_sequence = 0U;
 }
 void app_monitor_accept(board_can_bus_t bus, const board_can_frame_t *frame, bool decode_orion)
@@ -81,7 +81,8 @@ void app_monitor_process(void)
 {
     uint32_t now = board_millis();
     imu_process(board_debug_rtt_imu_requested(now) ? record_imu : NULL);
-    record_odometry(now);
+    record_mouse(now);
+    record_wheel(now);
     oled_process();
     now = board_millis();
     oled_status_t display;
