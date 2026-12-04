@@ -562,6 +562,41 @@ static const float manual_winding_resistance = 0.461f;
 
 typedef struct { float x, y; } manual_vec_t;
 
+static motor_wheel_motion_t measured_wheel_motion(const manual_vec_t headings[WHEEL_COUNT])
+{
+    motor_wheel_motion_t motion = {0};
+    float yaw_numerator = 0.0f, yaw_denominator = 0.0f;
+    const float mean_x = -0.004f;
+    for (unsigned int i = 0; i < WHEEL_COUNT; ++i) {
+        float speed = wheels[i].feedback.rpm / rpm_per_mps;
+        float x = manual_x[i] - mean_x, y = manual_y[i];
+        motion.vx_mps += speed * headings[i].x;
+        motion.vy_mps += speed * headings[i].y;
+        yaw_numerator += speed * (-y * headings[i].x + x * headings[i].y);
+        yaw_denominator += x * x + y * y;
+    }
+    motion.yaw_rad_s = yaw_numerator / yaw_denominator;
+    motion.vx_mps /= WHEEL_COUNT;
+    motion.vy_mps = motion.vy_mps / WHEEL_COUNT - motion.yaw_rad_s * mean_x;
+    return motion;
+}
+
+bool app_motor_wheel_motion(uint32_t now, motor_wheel_motion_t *out)
+{
+    manual_vec_t headings[WHEEL_COUNT];
+    for (unsigned int i = 0; i < WHEEL_COUNT; ++i) {
+        const steering_t *board = &steering[i / 2U];
+        unsigned int axis = i % 2U;
+        int16_t angle = board->axes[axis].angle_mrad;
+        if (!board->seen || !fresh(now, board->feedback_ms, ATLAS_TIMEOUT_MS) ||
+            !board->calibration[axis].initialized || board->calibration[axis].state == 2U || angle == INT16_MIN ||
+            wheels[i].samples == 0U || !fresh(now, wheels[i].received_ms, DRIVE_TIMEOUT_MS)) { return false; }
+        headings[i] = (manual_vec_t){cosf(angle * 0.001f), -sinf(angle * 0.001f)};
+    }
+    *out = measured_wheel_motion(headings);
+    return true;
+}
+
 static float manual_wheel_force_per_amp(bool braking)
 {
     /* 駆動力の暫定推定。滑り損失は接地力に適用し、車輪速度の換算には使わない。 */
@@ -662,7 +697,6 @@ static bool manual_targets(const upper_input_t *input, float dt, float battery_v
     manual_vec_t headings[WHEEL_COUNT], directions[WHEEL_COUNT], force[WHEEL_COUNT];
     float motoring_current[WHEEL_COUNT];
     float effective_voltage = battery_voltage * manual_c610_voltage_ratio;
-    float yaw_numerator = 0.0f, yaw_denominator = 0.0f;
     for (unsigned int i = 0; i < WHEEL_COUNT; ++i) {
         angles[i] = steering[i / 2U].axes[i % 2U].angle_mrad * 0.001f;
         headings[i] = (manual_vec_t){cosf(angles[i]), -sinf(angles[i])};
@@ -670,13 +704,8 @@ static bool manual_targets(const upper_input_t *input, float dt, float battery_v
         float back_emf = fabsf(rpm) / manual_rotor_rpm_per_volt;
         float voltage_limited_current = (effective_voltage - back_emf) / manual_winding_resistance;
         motoring_current[i] = fminf(manual_current_limit, fmaxf(0.0f, voltage_limited_current));
-        float speed = rpm / rpm_per_mps;
-        /* 接地点の平均xは−4 mm。中心化して並進の寄与を相殺する。 */
-        float x = manual_x[i] + 0.004f, y = manual_y[i];
-        yaw_numerator += speed * (-y * headings[i].x + x * headings[i].y);
-        yaw_denominator += x * x + y * y;
     }
-    float measured_omega = yaw_numerator / yaw_denominator;
+    float measured_omega = measured_wheel_motion(headings).yaw_rad_s;
     manual_yaw = remainderf(manual_yaw + dt * measured_omega, 6.283185307f);
     float vx = input->manual_vx_mm_s * 0.001f, vy = input->manual_vy_mm_s * 0.001f;
     float limit = input->manual_limit_mm_s * 0.001f;

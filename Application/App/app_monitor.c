@@ -1,5 +1,6 @@
 /* 機器取得・表示はmainで行い、500 Hz制御IRQへ待機を持ち込まない。 */
 #include "App/app_monitor.h"
+#include "App/app_motor_debug.h"
 #include "App/app_oled_pages.h"
 #include "App/app_power_features.h"
 #include "Board/board_time.h"
@@ -16,7 +17,6 @@ static uint32_t mouse_report_ms, mouse_seen, mouse_sequence;
 
 static void record_mouse(uint32_t now)
 {
-    if (!board_debug_rtt_mouse_requested(now) || now - mouse_report_ms < 10U) { return; }
     app_mouse_status_t mouse;
     if (!app_power_features_mouse(now, &mouse) || mouse.samples == mouse_seen) { return; }
     /* CAN通知は全件積算し、最新の受信時刻と累積値を最大100 Hzでスナップショットにする。 */
@@ -28,8 +28,23 @@ static void record_mouse(uint32_t now)
         uint16_t quality, reserved;
     } frame = {"MOU1", ++mouse_sequence, mouse.x_counts, mouse.y_counts, mouse.received_ms, mouse.quality, 0};
     _Static_assert(sizeof(frame) == 32U, "マウスRTTレコードのサイズ");
-    mouse_report_ms = now;
     mouse_seen = mouse.samples;
+    board_debug_rtt_write_mouse(&frame, sizeof(frame));
+}
+
+static void record_odometry(uint32_t now)
+{
+    if (!board_debug_rtt_mouse_requested(now) || now - mouse_report_ms < 10U) { return; }
+    mouse_report_ms = now;
+    record_mouse(now);
+    /* マウス未受信時も、車輪の有効性と計測値は独立して送る。 */
+    struct {
+        char signature[4];
+        uint32_t timestamp_ms, valid;
+        motor_wheel_motion_t motion;
+    } frame = {.signature = "WHL1", .timestamp_ms = now};
+    _Static_assert(sizeof(frame) == 24U, "車輪RTTレコードのサイズ");
+    frame.valid = app_motor_wheel_motion(now, &frame.motion);
     board_debug_rtt_write_mouse(&frame, sizeof(frame));
 }
 
@@ -66,7 +81,7 @@ void app_monitor_process(void)
 {
     uint32_t now = board_millis();
     imu_process(board_debug_rtt_imu_requested(now) ? record_imu : NULL);
-    record_mouse(now);
+    record_odometry(now);
     oled_process();
     now = board_millis();
     oled_status_t display;

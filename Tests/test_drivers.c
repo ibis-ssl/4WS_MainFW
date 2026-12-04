@@ -1230,6 +1230,10 @@ static void test_rtt_manual_voltage(void)
     motor_debug_status_t status = app_motor_debug_snapshot(mock_tick);
     assert(status.axes[1].drive_rpm == 16000);
     assert(abs(status.axes[1].drive_ff_ma - 2654) < 5);
+    motor_wheel_motion_t wheel_motion;
+    assert(app_motor_wheel_motion(mock_tick, &wheel_motion));
+    assert(fabsf(wheel_motion.vx_mps - 4.57f) < 0.01f);
+    assert(fabsf(wheel_motion.vy_mps) < 0.001f && fabsf(wheel_motion.yaw_rad_s) < 0.001f);
 
     /* 回転数が同じでも22.2 Vでは電圧余裕が約1.19 Aになり、参照加速度とFFが下がる。 */
     mock_battery_voltage = 22.2f;
@@ -1238,6 +1242,9 @@ static void test_rtt_manual_voltage(void)
     status = app_motor_debug_snapshot(mock_tick);
     assert(status.axes[1].drive_rpm == 16000);
     assert(status.axes[1].drive_ff_ma >= 1180 && status.axes[1].drive_ff_ma <= 1190);
+    mock_steer_can2_invalid = true;
+    motor_ticks(3, 4095, true, 3);
+    assert(!app_motor_wheel_motion(mock_tick, &wheel_motion));
 }
 
 static void test_rtt_manual_slow_feedback(void)

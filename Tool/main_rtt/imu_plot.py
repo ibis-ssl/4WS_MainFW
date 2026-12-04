@@ -167,7 +167,7 @@ class ImuPlot:
         self.on_close()
 
 
-def draw_plot(canvas, points, end, *, limit=PLOT_LIMIT_MPS2):
+def draw_plot(canvas, points, end, *, limit=PLOT_LIMIT_MPS2, overlay=(), overlay_colors=()):
     canvas.delete("all")
     width, height = canvas.winfo_width(), canvas.winfo_height()
     if width < 100 or height < 45:
@@ -188,15 +188,22 @@ def draw_plot(canvas, points, end, *, limit=PLOT_LIMIT_MPS2):
         canvas.create_line(x, top, x, bottom, fill="#e3eaf0")
         canvas.create_text(x, bottom + 10, text=f"{mark} s", fill="#526579")
 
+    draw_curves(canvas, series, COLORS, start, limit, (left, top, right, bottom))
+    draw_curves(canvas, [(at, values) for at, values in overlay if at >= start], overlay_colors,
+                start, limit, (left, top, right, bottom), dash=(5, 3))
+
+
+def draw_curves(canvas, series, colors, start, limit, bounds, dash=()):
     # 保持したデータから、表示幅に合わせて各区間の最小・最大を残す。
+    left, top, right, bottom = bounds
     stride = max(1, len(series) // 220)
-    for axis, color in enumerate(COLORS):
+    for axis, color in enumerate(colors):
         path = []
         for offset in range(0, len(series), stride):
             group = [(t, values[axis]) for t, values in series[offset:offset + stride] if values is not None]
             if not group:
                 if len(path) >= 4:
-                    canvas.create_line(*path, fill=color, width=1.2)
+                    canvas.create_line(*path, fill=color, width=1.2, dash=dash)
                 path.clear()
                 continue
             extremes = (min(group, key=lambda p: p[1]), max(group, key=lambda p: p[1])) if len(group) > 1 else group
@@ -206,4 +213,4 @@ def draw_plot(canvas, points, end, *, limit=PLOT_LIMIT_MPS2):
                 path.extend((left + (t - start) * (right - left) / HISTORY_SECONDS,
                              top + (1 - fraction) * (bottom - top) / 2))
         if len(path) >= 4:
-            canvas.create_line(*path, fill=color, width=1.2)
+            canvas.create_line(*path, fill=color, width=1.2, dash=dash)

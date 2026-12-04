@@ -27,6 +27,10 @@ const char *app_motor_manual_status(void);
 const char *app_motor_manual_reason(void);
 int app_motor_manual_yaw_mrad(void);
 
+/* すべりなしを仮定した機体中心の速度。前・左・反時計回りが正。 */
+typedef struct { float vx_mps, vy_mps, yaw_rad_s; } motor_wheel_motion_t;
+bool app_motor_wheel_motion(uint32_t now, motor_wheel_motion_t *out);
+
 /* UART診断用の最新値。受信済み、鮮度、軸状態で数値の有効性を判定する。 */
 typedef struct {
     uint32_t drive_age_ms, steer_age_ms, cal_age_ms;
