@@ -95,7 +95,7 @@ class Console:
         self.gamepad_status = tk.StringVar(value="未接続")
         self.gamepad_operation = tk.StringVar(value="手動操作入力 GUI")
         self.gamepad_sticks = tk.StringVar(value="左 —\n右 —")
-        self.gamepad_buttons = tk.StringVar(value="R1 —   L1 —   × —   △ —   Options —")
+        self.gamepad_buttons = tk.StringVar(value="R1 —   L1 —   × —   △ —   Options —\n十字 —")
         self.gamepad_active = False
         self.manual_speed_settings = {
             False: (DEFAULT_MANUAL_LIMIT, DEFAULT_MANUAL_LIMIT),
@@ -419,7 +419,7 @@ class Console:
         if sample is None:
             self.gamepad_status.set("未接続")
             self.gamepad_sticks.set("左 —\n右 —")
-            self.gamepad_buttons.set("R1 —   L1 —   × —   △ —   Options —")
+            self.gamepad_buttons.set("R1 —   L1 —   × —   △ —   Options —\n十字 —")
             return
         self.gamepad_status.set(f"接続中 · {self.gamepad_device.name}")
         # 不感帯適用前の読み取り値を、操作と同じ前・左が正の向きで表示する。
@@ -429,7 +429,10 @@ class Console:
         self.gamepad_sticks.set(f"左  前 {left_y:+4d}%  左 {left_x:+4d}%\n右  上 {right_y:+4d}%  左 {right_x:+4d}%")
         buttons = (("R1", sample.r1), ("L1", sample.l1), ("×", sample.cross),
                    ("△", sample.triangle), ("Options", sample.options))
-        self.gamepad_buttons.set("   ".join(f"{name} {'押' if pressed else '離'}" for name, pressed in buttons))
+        dpad = " ".join(label for label, pressed in zip("↑↓←→", (sample.up, sample.down, sample.left, sample.right))
+                        if pressed) or "—"
+        self.gamepad_buttons.set("   ".join(f"{name} {'押' if pressed else '離'}" for name, pressed in buttons)
+                                 + f"\n十字 {dpad}")
 
     def manual_input_changed(self):
         polar = self.manual_input.get() == "速さ・方向"

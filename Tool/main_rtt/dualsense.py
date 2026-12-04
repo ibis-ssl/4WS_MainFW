@@ -19,6 +19,10 @@ class Sample:
     cross: bool = False
     triangle: bool = False
     options: bool = False
+    up: bool = False
+    down: bool = False
+    left: bool = False
+    right: bool = False
 
 
 @dataclass(frozen=True)
@@ -57,7 +61,14 @@ class PadControl:
             return Intent()
         left, forward = stick(-sample.left_x, -sample.left_y)
         yaw, _ = stick(-sample.right_x, 0)
-        neutral = not (left or forward or any(stick(sample.right_x, sample.right_y)))
+        dpad = (sample.up, sample.down, sample.left, sample.right)
+        neutral = not (left or forward or any(stick(sample.right_x, sample.right_y)) or any(dpad))
+        if any(dpad):
+            # 十字キーが押されている間は、単独入力の方向にだけ並進する。
+            left = forward = yaw = 0.0
+            if sum(dpad) == 1:
+                forward = float(sample.up) - float(sample.down)
+                left = float(sample.left) - float(sample.right)
         if not can_drive or sample.cross:
             self.enabled = self.neutral_seen = False
         elif not sample.r1:
@@ -133,7 +144,11 @@ class DualSense:
                           device.get_axis(p.CONTROLLER_AXIS_RIGHTX), device.get_axis(p.CONTROLLER_AXIS_RIGHTY),
                           device.get_button(p.CONTROLLER_BUTTON_RIGHTSHOULDER),
                           device.get_button(p.CONTROLLER_BUTTON_LEFTSHOULDER), device.get_button(p.CONTROLLER_BUTTON_A),
-                          device.get_button(p.CONTROLLER_BUTTON_Y), device.get_button(p.CONTROLLER_BUTTON_START))
+                          device.get_button(p.CONTROLLER_BUTTON_Y), device.get_button(p.CONTROLLER_BUTTON_START),
+                          up=bool(device.get_button(p.CONTROLLER_BUTTON_DPAD_UP)),
+                          down=bool(device.get_button(p.CONTROLLER_BUTTON_DPAD_DOWN)),
+                          left=bool(device.get_button(p.CONTROLLER_BUTTON_DPAD_LEFT)),
+                          right=bool(device.get_button(p.CONTROLLER_BUTTON_DPAD_RIGHT)))
         except p.error:
             self.drop()
             return None

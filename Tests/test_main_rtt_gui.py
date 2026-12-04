@@ -26,6 +26,25 @@ def word(packet, at):
 
 
 class DualSenseTests(unittest.TestCase):
+    def test_dpad_cardinal_axes_precedence_and_neutral(self):
+        pad = PadControl()
+
+        def sample(value):
+            return pad.update(value, can_drive=True, can_calibrate=False, now=0)
+
+        sample(Sample())
+        self.assertFalse(sample(Sample(r1=True, up=True)).enabled)
+        sample(Sample())
+        self.assertTrue(sample(Sample(r1=True)).enabled)
+        for key, expected in (("up", (1, 0)), ("down", (-1, 0)), ("left", (0, 1)), ("right", (0, -1))):
+            with self.subTest(key=key):
+                result = sample(Sample(r1=True, left_x=-32768, right_x=-32768, **{key: True}))
+                self.assertEqual((result.vx, result.vy, result.yaw), (*expected, 0.0))
+        diagonal = sample(Sample(r1=True, up=True, right=True, left_x=-32768))
+        self.assertEqual((diagonal.vx, diagonal.vy, diagonal.yaw), (0.0, 0.0, 0.0))
+        self.assertEqual(sample(Sample(r1=True, down=True, l1=True)).vx, -.25)
+        self.assertFalse(sample(Sample(up=True)).enabled)
+
     def test_signs_precision_and_required_neutral_rearm(self):
         pad = PadControl()
 
@@ -221,6 +240,9 @@ class ReconnectTests(unittest.TestCase):
             running = poll(Sample(left_x=-32768, r1=True))
             self.assertEqual(word(running.packet, 26), 2000)
             self.assertEqual(struct.unpack_from(">H", running.packet, 38)[0], 3000)
+            running = poll(Sample(up=True, r1=True, left_x=-32768, right_x=-32768))
+            self.assertEqual(tuple(word(running.packet, at) for at in (24, 26, 28)), (2000, 0, 0))
+            self.assertIn("十字 ↑", gui.gamepad_buttons.get())
 
             stopped = poll(None)
             self.assertFalse(gui.gamepad_active or stopped.streaming or gui.manual_enable.get())
