@@ -4,3 +4,9 @@
 - 4WS_MainFWのベースは `48241b7`。LPUART1のTX/RXスワップを有効にした状態で、Debug／Releaseビルドと `python ./Script/test_drivers.py` が成功した。Release ELFのSHA256は `9133D39C94B945584642F773B740F912A79AB5B6FB76E9223E34F19CF7F400C8`。
 - MainのST-Linkで手動駆動とモーターデバッグが無効なことを読み取った。ZEROの制御サービスを停止した状態でReleaseの書き込みを試みたが、STM32CubeProgrammerが内部Flashの消去段階でエラーを返した。その後は同じST-Linkのデバッグインターフェースで `DEV_USB_COMM_ERR` が発生し、OpenOCDでもプローブのバージョン読み取りに失敗した。MainのUART4診断出力は継続していた。
 - 変更後のFWでの書き込み照合とJ13の送受信は未確認。ZEROから機体への指令送信は行っていない。
+
+## ST-Link復帰後の確認
+
+- VS Code終了後もSWDが応答しなかったため、管理者権限の `pnputil /restart-device` でST-LinkのUSB複合デバイスだけを再起動した。WindowsのUSBハブポート単体の再起動も試行した。SWDは復帰しても不安定だった。
+- アプリ領域86,016バイトの消去状態を確認し、OpenOCDで再消去を伴わずReleaseを書き込んだ。Flashの読み戻し85,892バイトはReleaseのBINと全バイト一致した。SHA256は `98B23FC498EEF225AAF050C8C9B5F5E5F58A795AF37E47B942BCC862D3BD8A11`。起動後にLPUART1の `CR2.SWAP=1` とMainのfeedback送信登録カウンタの増加を確認した。
+- PC→ZEROのUDPユニキャストとZERO→PCのマルチキャストを確認した。別途、PCから停止フラグ付きmode 3のカウンタ73を送り、ZEROの指令ブリッジのUART送信処理まで確認した。Mainによるカウンタ73の受理とZEROでのfeedback受信は未確認。通常の制御サービスは停止状態。

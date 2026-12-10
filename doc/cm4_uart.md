@@ -2,6 +2,8 @@
 
 暫定の上位通信にMainのJ13を使う。Main側はLPUART1の **TX/RXスワップ有効（PC0 TX／PC1 RX）、1,000,000 baud、8N1、フロー制御なし**。接続先SBCの機種・ポートは固定しない。実機結合時は両端の信号レベル、TXとRXの交差、共通GNDを確認する。デバッグ端子はUART4を使う。
 
+`mother_4steer_v3`のJ13は1番がGND、2番がMain TX（PC0、`CM4_TX`）、3番がMain RX（PC1、`CM4_RX`）。Radxa ZEROのUART_AO_Bを使う場合、J13の1・2・3番をそれぞれZEROの物理ピン9・7・11に接続する。
+
 | 方向 | フレーム | 実装 |
 |---|---|---|
 | SBC → Main | [Orion互換72 byte指令](../specs/common/control_packet.md#cm4main-パケット72-バイト) | `0xFE`で同期し、byte 0～70の加算チェックサムを検証。64 byte本体を既存の`UPPER_CM4`入力へ渡す。種別3・5は既存の上位入力判定に従う。`FWVR`／`FWUP`は処理対象外 |
