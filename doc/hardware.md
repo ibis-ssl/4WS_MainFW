@@ -51,7 +51,7 @@ STM32G474RET6（LQFP64）を使用します。16 MHz HSIをPLLへ入力し、`M=
 | PB7 / PA15 | I2C1 SDA / SCL | I2C1、AF4・open-drain。PA15 SCLはLCD用J18-3（ユーザー提示の回路図・基板対応） |
 | PB11 | LED_1 | GPIO出力、初期Low |
 | PB13 / PB14 / PB15 | SPI2 SCK / MISO / MOSI | SPI2スレーブ |
-| PC0 / PC1 | LPUART1 TX / RX | J13の上位UART。周辺回路のTX/RXスワップを有効化 |
+| PC0 / PC1 | LPUART1 RX / TX | J13の上位UART |
 | PC4 | ラベルなし | GPIO出力、初期Low |
 | PC5 | IMU_FSYNC | GPIO入力、内部pullなし |
 | PC6 | CM4_CS | GPIO出力、初期Low |
