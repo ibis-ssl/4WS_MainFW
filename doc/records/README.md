@@ -1,5 +1,6 @@
 # 検証記録
 
+- [2026-12-11 Radxa ZEROのUART_AO_A波形](2026-12/radxa_ao_a_scope_20261211.md)
 - [2026-12-10 J13のTX/RXスワップ検証](2026-12/cm4_uart_swap_20261210.md)
 - [2026-12-04 RTT GUIの計測統合とCSV保存](2026-12/measurement_gui_20261204.md)
 - [2026-12-04 DualSense十字キーの単方向入力](2026-12/dualsense_dpad_20261204.md)
