@@ -1,5 +1,7 @@
 # 検証記録
 
+- 2026-12-11 J13操舵初期校正。Debugビルドと `uv run ./Script/test_drivers.py` が成功。UART由来の上位入力で開始・継続・完了・解除・非常停止・失効と再開始抑止を確認。実機書き込みと実機校正は未実施。
+
 - [2026-12-11 J13の送受信方向とRadxa ZEROでの受信確認](2026-12/j13_uart_direction_20261211.md)
 - [2026-12-11 Radxa ZEROのUART_AO_A波形](2026-12/radxa_ao_a_scope_20261211.md)
 - [2026-12-10 J13のTX/RXスワップ検証](2026-12/cm4_uart_swap_20261210.md)

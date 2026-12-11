@@ -1270,6 +1270,51 @@ static void test_rtt_manual_slow_feedback(void)
     assert(strcmp(app_motor_manual_status(), "WAIT") == 0);
 }
 
+static void test_network_calibration(void)
+{
+    assert(app_init());
+    mock_gpio_low = 3;
+    motor_ticks(800, 4095, true, 3);
+    uint8_t data[64] = {[0]=0xfe, [22]=0x10, [23]=3, [24]=0x7f, [25]=0xff};
+    assert(!app_upper_input_accept(UPPER_RTT, data, 64, mock_tick));
+    data[25] = 0;
+    assert(!app_upper_input_accept(UPPER_CM4, data, 64, mock_tick));
+    data[25] = 0xff;
+    for (unsigned int run = 0; run < 4; ++run) {
+        data[22] = 8;
+        assert(app_upper_input_accept(UPPER_CM4, data, 64, mock_tick));
+        motor_ticks(50, 4095, true, 3);
+        data[22] = 0x10;
+        for (int i = 0; i < 4; ++i) {
+            data[1]++;
+            assert(app_upper_input_accept(UPPER_CM4, data, 64, mock_tick));
+            motor_ticks(80, 4095, true, 2);
+            assert(app_motor_debug_status() == MOTOR_DEBUG_INIT);
+        }
+        if (run == 0) {
+            motor_ticks(50, 4095, true, 3);
+        } else if (run == 1) {
+            assert(!app_upper_input_accept(UPPER_CM4, data, 64, mock_tick));
+            motor_ticks(180, 4095, true, 2);
+        } else {
+            data[22] = run == 2 ? 0x18 : 8;
+            assert(app_upper_input_accept(UPPER_CM4, data, 64, mock_tick));
+            motor_ticks(3, 4095, true, 2);
+        }
+        assert(app_motor_debug_idle());
+        assert_stop(0); assert_stop(1);
+        if (run != 3) {
+            motor_ticks(60, 4095, true, 3);
+            data[22] = 0x10;
+            data[1]++;
+            assert(app_upper_input_accept(UPPER_CM4, data, 64, mock_tick));
+            motor_ticks(50, 4095, true, 2);
+            assert(app_motor_debug_idle());
+        }
+        if (run == 1) { mock_gpio_low = 2; }
+    }
+}
+
 static void test_rtt_upper_calibration(void)
 {
     assert(app_init());
@@ -1598,6 +1643,7 @@ int main(int argc, char **argv)
     if (argc>1 && strcmp(argv[1],"rtt-manual-voltage")==0) { test_rtt_manual_voltage(); puts("PASS: RTT manual motoring limit uses the battery voltage"); return 0; }
     if (argc>1 && strcmp(argv[1],"rtt-manual-braking")==0) { test_rtt_manual_braking(); puts("PASS: RTT manual braking and acceleration limits"); return 0; }
     if (argc>1 && strcmp(argv[1],"rtt-manual-slow")==0) { test_rtt_manual_slow_feedback(); puts("PASS: slow calibration telemetry and fast-angle disconnect"); return 0; }
+    if (argc>1 && strcmp(argv[1],"uart-cal")==0) { test_network_calibration(); puts("PASS: UART calibration"); return 0; }
     if (argc>1 && strcmp(argv[1],"rtt-upper-cal")==0) { test_rtt_upper_calibration(); puts("PASS: RTT calibration and keepalive in SW7 0-2"); return 0; }
     if (argc>1 && strcmp(argv[1],"power-fw")==0) { test_power_firmware(); puts("PASS: power firmware update, recovery after lost block ACK and boot verification"); return 0; }
     test_can(); test_uart(); test_adc_switch(); test_buzzer(); test_power();

@@ -2,7 +2,7 @@
 #include "App/app_upper_input.h"
 #include <string.h>
 
-enum { SOURCE_TIMEOUT_MS = 250, RATE_BUCKET_MS = 100, RATE_BUCKETS = 10 };
+enum { STEER_INIT = 0x10, SOURCE_TIMEOUT_MS = 250, RATE_BUCKET_MS = 100, RATE_BUCKETS = 10 };
 typedef struct {
     uint32_t at, count;
 } rate_bucket_t;
@@ -61,10 +61,16 @@ bool app_upper_input_accept(upper_source_t source, const uint8_t *data, size_t s
     input_t *input = source == UPPER_CM4 ? &cm4 : &rtt;
     if (!data || size != UPPER_PACKET_SIZE || data[0] != 0xFEU ||
         (data[23] != 3U && data[23] != 5U &&
-         !(source == UPPER_RTT && data[23] == UPPER_RTT_MANUAL)) || (data[22] & 0xF4U) != 0U) {
+         !(source == UPPER_RTT && data[23] == UPPER_RTT_MANUAL)) || (data[22] & 0xE4U) != 0U ||
+        ((data[22] & STEER_INIT) && (source != UPPER_CM4 || data[23] != 3U ||
+            (!(data[22] & 8U) && (data[22] != STEER_INIT || data[10] || data[11] ||
+                be16(data + 24) != 32767U))))) {
         input->rejected++;
         return false;
     }
+    /* 同じ校正フレームの再送で有効期限を延長しない。 */
+    if ((data[22] & STEER_INIT) && !(data[22] & 8U) && input->seen &&
+        input->data[22] == STEER_INIT && data[1] == input->data[1]) { return false; }
     if (data[23] == 5U) {
         for (unsigned int i = 24; i < 40U; i += 2U) {
             if (be16(data + i) == UINT16_MAX) { input->rejected++; return false; }
@@ -107,6 +113,7 @@ upper_input_t app_upper_input_read(uint32_t now)
     out.kick = data[10];
     out.dribble = data[11];
     out.stop = (data[22] & 8U) != 0U;
+    out.steer_init = (data[22] & STEER_INIT) != 0U;
     out.vision = (data[22] & 1U) != 0U;
     out.vision_x_mm = (int32_t)be16(data + 2) - 32767;
     out.vision_y_mm = (int32_t)be16(data + 4) - 32767;
