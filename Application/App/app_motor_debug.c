@@ -64,6 +64,8 @@ static bool raw_mode, mode_active, neutral_seen;
 static bool network_init, network_latched;
 static bool fault, fault_handled, interrupted, rtt_motion, remote_button_motion;
 static bool manual_armed, manual_active;
+static upper_source_t manual_source;
+static uint8_t manual_mode;
 static float manual_yaw;
 static float manual_vx, manual_vy, manual_omega;
 static const char *manual_reason = "NONE";
@@ -725,8 +727,9 @@ static bool manual_targets(const upper_input_t *input, float dt, float battery_v
     float omega = input->manual_omega_mrad_s * 0.001f;
     if (input->manual_heading) {
         float error = remainderf(input->heading_mrad * 0.001f - manual_yaw, 6.283185307f);
+        float max_omega = input->pad_polar ? input->manual_omega_limit_mrad_s * 0.001f : 10.0f;
         omega = fabsf(error) < 0.0174533f ? 0.0f :
-            copysignf(fminf(10.0f, sqrtf(2.0f * manual_yaw_accel * fabsf(error))), error);
+            copysignf(fminf(max_omega, sqrtf(2.0f * manual_yaw_accel * fabsf(error))), error);
     }
 
     float speed_scale = manual_speed_scale(vx, vy, omega, limit);
@@ -1013,7 +1016,10 @@ static void process_manual(uint32_t now, const upper_input_t *input)
 {
     if (input->stop) {
         if (manual_active) { manual_reason = "STOP"; begin_stop(now); send_stops(now); }
-        else if (motion_ready(MOTOR_DEBUG_DRIVE, now, true)) { manual_armed = true; }
+        else if (motion_ready(MOTOR_DEBUG_DRIVE, now, true)) {
+            manual_armed = true;
+            manual_source = input->source;
+        }
         return;
     }
     if (!manual_active) {
@@ -1117,12 +1123,17 @@ void app_motor_debug_process(uint32_t now, uint8_t selected, user_switch_t key, 
         manual_armed = neutral_seen = false;
     }
     const char *manual_block = NULL;
-    if (selected != MANUAL_MODE_CODE) { manual_block = "SW7"; }
+    bool polar = upper.source == UPPER_CM4 && upper.pad_polar;
+    if ((polar ? selected > 2U : selected != MANUAL_MODE_CODE) ||
+        ((manual_active || manual_armed) && selected != manual_mode)) { manual_block = "SW7"; }
     else if (expired) { manual_block = "LOOP"; }
     else if (fault) { manual_block = "FAULT"; }
     else if (key != USER_SWITCH_NONE || fresh(now, input_at, DEBOUNCE_MS)) { manual_block = "BUTTON"; }
-    else if (upper.source != UPPER_RTT || upper.mode != UPPER_RTT_MANUAL || upper.rtt.age_ms >= MANUAL_LEASE_MS) {
-        manual_block = "RTT";
+    else if ((manual_active || manual_armed) && upper.source != manual_source) {
+        manual_block = manual_source == UPPER_CM4 ? "CM4" : "RTT";
+    } else if (upper.source == UPPER_CM4 ? (!upper.pad_polar || upper.cm4.age_ms >= MANUAL_LEASE_MS) :
+               (upper.source != UPPER_RTT || upper.mode != UPPER_RTT_MANUAL || upper.rtt.age_ms >= MANUAL_LEASE_MS)) {
+        manual_block = upper.source == UPPER_CM4 ? "CM4" : "RTT";
     } else if (!power_board_battery_fresh(now) || !power_board_supply_on()) { manual_block = "POWER"; }
     else if (steering[0].range_step != RANGE_READ_COUNT || steering[1].range_step != RANGE_READ_COUNT ||
              (manual_active && interrupted) || !motion_ready(MOTOR_DEBUG_DRIVE, now, false)) { manual_block = "FEEDBACK"; }
@@ -1167,6 +1178,7 @@ void app_motor_debug_process(uint32_t now, uint8_t selected, user_switch_t key, 
         read_ranges(now);
     }
     if (manual_block == NULL && (manual_active || motion == MOTOR_DEBUG_OFF)) {
+        manual_mode = selected;
         process_manual(now, &upper);
         return;
     }

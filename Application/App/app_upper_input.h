@@ -17,7 +17,8 @@ typedef struct {
     upper_source_t source;
     upper_link_t cm4, rtt;
     uint8_t mode, drive, steer, kick, dribble;
-    bool stop, vision, steer_init;
+    bool stop, vision, steer_init, pad_polar;
+    int32_t manual_omega_limit_mrad_s;
     int32_t vision_x_mm, vision_y_mm, vision_yaw_raw;
     uint16_t vision_age_ms, latency_ms;
     int32_t speed_mm_s, heading_mrad;

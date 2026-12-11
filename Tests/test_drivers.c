@@ -1270,6 +1270,68 @@ static void test_rtt_manual_slow_feedback(void)
     assert(strcmp(app_motor_manual_status(), "WAIT") == 0);
 }
 
+static void test_network_polar(unsigned int mode)
+{
+    assert(app_init());
+    mock_gpio_low = mode;
+    motor_ticks(800, 4095, true, 3);
+    uint8_t data[64] = {[0]=0xfe, [1]=198, [8]=0x7f, [9]=0xff, [12]=0x8b, [13]=0xb7,
+        [14]=0x81, [15]=0xf3, [16]=0x87, [17]=0xcf, [22]=0x21, [23]=3,
+        [24]=0x81, [25]=0x2b, [26]=0x7f, [27]=0xff};
+    assert(!app_upper_input_accept(UPPER_RTT, data, 64, mock_tick));
+    assert(app_upper_input_accept(UPPER_CM4, data, 64, mock_tick));
+    motor_ticks(3, 4095, true, 3);
+    assert(strcmp(app_motor_manual_status(), "WAIT") == 0);
+    data[22] = 0x29;
+    data[1]++;
+    assert(app_upper_input_accept(UPPER_CM4, data, 64, mock_tick));
+    motor_ticks(3, 4095, true, 3);
+    assert(strcmp(app_motor_manual_status(), "READY") == 0);
+    data[22] = 0x21;
+    data[1]++;
+    assert(app_upper_input_accept(UPPER_CM4, data, 64, mock_tick));
+    motor_ticks(25, 4095, true, 3);
+    assert(strcmp(app_motor_manual_status(), "ACTIVE") == 0);
+    assert(app_motor_debug_snapshot(mock_tick).axes[0].drive_target_rpm > 0);
+    assert(!app_upper_input_accept(UPPER_CM4, data, 64, mock_tick));
+    data[1]=0;
+    data[26]=0x86; data[27]=0x22;
+    assert(app_upper_input_accept(UPPER_CM4, data, 64, mock_tick));
+    upper_input_t polar = app_upper_input_read(mock_tick);
+    assert(polar.manual_world && polar.manual_heading && polar.manual_limit_mm_s == 500);
+    assert(polar.manual_vx_mm_s == 0 && polar.manual_vy_mm_s == 300);
+    data[1]=200;
+    assert(!app_upper_input_accept(UPPER_CM4, data, 64, mock_tick));
+    motor_ticks(105, 4095, true, 3);
+    assert(strcmp(app_motor_manual_status(), "WAIT") == 0);
+    assert_stop(0); assert_stop(1);
+    data[1]=1;
+    assert(app_upper_input_accept(UPPER_CM4, data, 64, mock_tick));
+    motor_ticks(30, 4095, true, 3);
+    assert(strcmp(app_motor_manual_status(), "WAIT") == 0);
+    data[26]=0x7f; data[27]=0xff;
+    data[22]=0x29;
+    data[1]=2;
+    assert(app_upper_input_accept(UPPER_CM4, data, 64, mock_tick));
+    motor_ticks(5, 4095, true, 3);
+    data[22]=0x21;
+    data[1]=3;
+    assert(app_upper_input_accept(UPPER_CM4, data, 64, mock_tick));
+    motor_ticks(5, 4095, true, 3);
+    assert(strcmp(app_motor_manual_status(), "ACTIVE") == 0);
+    mock_gpio_low = (mode + 1U) % 3U;
+    motor_ticks(3, 4095, true, 3);
+    assert(strcmp(app_motor_manual_status(), "WAIT") == 0);
+    assert_stop(0); assert_stop(1);
+    data[1]=4;
+    data[24]=0x82;
+    assert(!app_upper_input_accept(UPPER_CM4, data, 64, mock_tick));
+    data[22]=9;
+    assert(app_upper_input_accept(UPPER_CM4, data, 64, mock_tick));
+    motor_ticks(30, 4095, true, 3);
+    assert(strcmp(app_motor_manual_status(), "WAIT") == 0);
+}
+
 static void test_network_calibration(void)
 {
     assert(app_init());
@@ -1643,6 +1705,7 @@ int main(int argc, char **argv)
     if (argc>1 && strcmp(argv[1],"rtt-manual-voltage")==0) { test_rtt_manual_voltage(); puts("PASS: RTT manual motoring limit uses the battery voltage"); return 0; }
     if (argc>1 && strcmp(argv[1],"rtt-manual-braking")==0) { test_rtt_manual_braking(); puts("PASS: RTT manual braking and acceleration limits"); return 0; }
     if (argc>1 && strcmp(argv[1],"rtt-manual-slow")==0) { test_rtt_manual_slow_feedback(); puts("PASS: slow calibration telemetry and fast-angle disconnect"); return 0; }
+    if (argc>2 && strcmp(argv[1],"uart-polar")==0) { test_network_polar((unsigned int)(argv[2][0]-'0')); puts("PASS: UART polar drive"); return 0; }
     if (argc>1 && strcmp(argv[1],"uart-cal")==0) { test_network_calibration(); puts("PASS: UART calibration"); return 0; }
     if (argc>1 && strcmp(argv[1],"rtt-upper-cal")==0) { test_rtt_upper_calibration(); puts("PASS: RTT calibration and keepalive in SW7 0-2"); return 0; }
     if (argc>1 && strcmp(argv[1],"power-fw")==0) { test_power_firmware(); puts("PASS: power firmware update, recovery after lost block ACK and boot verification"); return 0; }

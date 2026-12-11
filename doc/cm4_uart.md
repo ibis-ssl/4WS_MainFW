@@ -13,4 +13,4 @@ RXはDMA1 Channel3の512 byte循環バッファ、TXはChannel4の専用バッ�
 
 現行フィードバックには、取得済みの電源電圧・温度・Fault、ボール検知、マウス品質、C610ローター回転数と操舵角・温度を格納する。未取得・期限切れの一部の浮動小数点値と未実装の位置・姿勢・オドメトリにはNaN、無効な操舵角には`0xFFFF`を使う。未実装の整数値は0で送る。マウスの変位はセンサー軸の積算値のため、共通帰還の位置・速度には流用しない。
 
-入力元の優先順位は既存のRTT優先と250 msの鮮度判定を使う。RTTの失効後は新たなUART指令から上位入力を選ぶ。[操舵初期校正](../specs/common/control_packet.md#atlasの操舵初期校正)はUART入力の立ち上がりを監視し、RTTの初期校正と同じ開始条件を使う。継続と中止は[停止判定](../specs/common/safety_stop.md#atlasの操舵初期校正)に従う。上位種別3・5による通常走行、UART経由のFW更新、SBC側ブリッジの設定と実機結合は今後の作業となる。[実装・検証計画](implementation_plan.md)
+入力元の優先順位は既存のRTT優先と250 msの鮮度判定を使う。RTTの失効後は新たなUART指令から上位入力を選ぶ。[操舵初期校正](../specs/common/control_packet.md#atlasの操舵初期校正)はUART入力の立ち上がりを監視し、RTTの初期校正と同じ開始条件を使う。継続と中止は[停止判定](../specs/common/safety_stop.md#atlasの操舵初期校正)に従う。SW7=0～2の[極座標手動操作](atlas_bringup.md#j13で極座標手動操作)は専用フラグ付きMode 3を使う。通常AI指令からの走行、Mode 5による駆動とUART経由のFW更新は未実装。[実装・検証計画](implementation_plan.md)
