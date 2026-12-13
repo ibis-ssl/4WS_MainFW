@@ -32,10 +32,10 @@ static void write_float(uint8_t *out, float value)
     for (unsigned int i = 0; i < 4U; ++i) { out[i] = (uint8_t)(bits >> (8U * i)); }
 }
 
-static uint8_t feedback_crc(const uint8_t *data)
+static uint8_t frame_crc(const uint8_t *data, unsigned int length)
 {
     uint8_t crc = 0;
-    for (unsigned int i = 3; i < CM4_UART_FEEDBACK_SIZE; ++i) {
+    for (unsigned int i = 3; i < length; ++i) {
         crc ^= data[i];
         for (unsigned int bit = 0; bit < 8U; ++bit) {
             crc = (uint8_t)((crc << 1U) ^ ((crc & 0x80U) != 0U ? 0x07U : 0U));
@@ -77,5 +77,18 @@ void cm4_uart_encode_feedback(uint8_t out[CM4_UART_FEEDBACK_SIZE], const cm4_uar
     for (unsigned int at = 36; at <= 48; at += 4U) { write_float(out + at, NAN); }
     for (unsigned int at = 88; at <= 96; at += 4U) { write_float(out + at, NAN); }
     for (unsigned int at = 112; at < CM4_UART_FEEDBACK_SIZE; at += 4U) { write_float(out + at, NAN); }
-    out[2] = feedback_crc(out);
+    out[2] = frame_crc(out, CM4_UART_FEEDBACK_SIZE);
+}
+
+/* 128 byte帰還の直後に置く独立フレーム。通常AI走行は未対応のためbit 7を立てない。 */
+void cm4_uart_encode_status(uint8_t out[CM4_UART_STATUS_SIZE], uint8_t cycle, uint8_t state, uint8_t echo)
+{
+    out[0] = 0xabU;
+    out[1] = 0xecU;
+    out[3] = 1U;
+    out[4] = 0xebU;
+    out[5] = cycle;
+    out[6] = state;
+    out[7] = echo;
+    out[2] = frame_crc(out, CM4_UART_STATUS_SIZE);
 }

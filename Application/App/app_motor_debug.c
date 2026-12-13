@@ -1053,6 +1053,22 @@ static void process_manual(uint32_t now, const upper_input_t *input)
     }
 }
 
+/* 直前の制御判定を報告する。RTTやボタン操作をJ13の許可と混同しない。 */
+j13_drive_state_t app_motor_j13_state(void)
+{
+    if (app_board_reset_status() == BOARD_RESET_FAILED) { return J13_BOOT_FAILED; }
+    if (app_board_reset_status() != BOARD_RESET_READY) { return J13_BOOTING; }
+    motor_debug_state_t state = app_motor_debug_status();
+    if (state == MOTOR_DEBUG_FAULT) { return J13_FAULT; }
+    if (state == MOTOR_DEBUG_INIT) { return J13_CALIBRATING; }
+    if (state == MOTOR_DEBUG_STOP) { return J13_WAIT; }
+    if (manual_active || manual_armed) {
+        if (manual_source != UPPER_CM4) { return J13_OTHER; }
+        return manual_active ? J13_ACTIVE : J13_READY;
+    }
+    return state == MOTOR_DEBUG_DRIVE || state == MOTOR_DEBUG_STEER ? J13_OTHER : J13_WAIT;
+}
+
 const char *app_motor_manual_status(void)
 {
     return manual_active ? "ACTIVE" : manual_armed ? "READY" : "WAIT";

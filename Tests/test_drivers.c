@@ -166,7 +166,7 @@ HAL_StatusTypeDef HAL_UART_Receive_DMA(UART_HandleTypeDef *h, uint8_t *data, uin
 HAL_StatusTypeDef HAL_UART_Transmit_DMA(UART_HandleTypeDef *h, uint8_t *data, uint16_t length)
 {
     if (h == &hlpuart1) {
-        assert(length == CM4_UART_FEEDBACK_SIZE && h->hdmatx->Init.Mode == DMA_NORMAL);
+        assert(length == CM4_UART_FEEDBACK_SIZE + CM4_UART_STATUS_SIZE && h->hdmatx->Init.Mode == DMA_NORMAL);
         cm4_tx = data;
         cm4_tx_count++;
         return HAL_OK;
@@ -1287,11 +1287,13 @@ static void test_network_polar(unsigned int mode)
     assert(app_upper_input_accept(UPPER_CM4, data, 64, mock_tick));
     motor_ticks(3, 4095, true, 3);
     assert(strcmp(app_motor_manual_status(), "READY") == 0);
+    assert(app_motor_j13_state() == J13_READY);
     data[22] = 0x21;
     data[1]++;
     assert(app_upper_input_accept(UPPER_CM4, data, 64, mock_tick));
     motor_ticks(25, 4095, true, 3);
     assert(strcmp(app_motor_manual_status(), "ACTIVE") == 0);
+    assert(app_motor_j13_state() == J13_ACTIVE);
     assert(app_motor_debug_snapshot(mock_tick).axes[0].drive_target_rpm > 0);
     assert(!app_upper_input_accept(UPPER_CM4, data, 64, mock_tick));
     data[1]=0;
@@ -1635,6 +1637,15 @@ static void test_cm4_uart(void)
         }
     }
     assert(cm4_tx[2] == remainder);
+    const uint8_t *status = cm4_tx + CM4_UART_FEEDBACK_SIZE;
+    assert(status[0] == 0xab && status[1] == 0xec && status[3] == 1 && status[4] == 0xeb);
+    assert(status[5] == 1 && status[6] == J13_BOOTING && status[7] == 42);
+    uint8_t crc = 0;
+    for (int i = 3; i < 8; ++i) {
+        crc ^= status[i];
+        for (int bit = 0; bit < 8; ++bit) { crc = (uint8_t)((crc << 1) ^ ((crc & 128) ? 7 : 0)); }
+    }
+    assert(status[2] == crc);
 
     /* RTTが選択されても帰還にはJ13上の最後の有効指令のカウンタを反射する。 */
     assert(app_upper_input_accept(UPPER_RTT, command, CM4_UART_COMMAND_BODY_SIZE, 9));

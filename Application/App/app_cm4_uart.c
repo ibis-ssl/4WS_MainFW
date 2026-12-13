@@ -76,8 +76,9 @@ void app_cm4_uart_feedback(uint32_t now, bool maintenance)
             feedback.steer_c[i] = (uint8_t)fminf(255.0f, temperature.decic[i] / 10.0f);
         }
     }
-    uint8_t frame[CM4_UART_FEEDBACK_SIZE];
+    uint8_t frame[CM4_UART_FEEDBACK_SIZE + CM4_UART_STATUS_SIZE];
     uint8_t next_sequence = (uint8_t)(tx_sequence + 1U);
     cm4_uart_encode_feedback(frame, &feedback, check_counter, next_sequence);
+    cm4_uart_encode_status(frame + CM4_UART_FEEDBACK_SIZE, next_sequence, (uint8_t)app_motor_j13_state(), check_counter);
     if (board_cm4_uart_write(frame, sizeof(frame))) { tx_sequence = next_sequence; }
 }
