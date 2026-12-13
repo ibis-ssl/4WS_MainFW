@@ -1618,7 +1618,7 @@ static void test_cm4_uart(void)
     app_process();
     upper_input_t input = app_upper_input_read(mock_tick);
     assert(input.source == UPPER_CM4 && input.stop);
-    assert(cm4_tx_count == 1 && cm4_tx[0] == 0xab && cm4_tx[1] == 0xea);
+    assert(cm4_tx_count == 1 && cm4_tx[0] == 0xab && cm4_tx[1] == 0xeb);
     assert(cm4_tx[3] == 42 && cm4_tx[4] == 1);
     assert(cm4_tx[100] == 0xff && cm4_tx[101] == 0xff);
     float position;

@@ -7,7 +7,7 @@
 | 方向 | フレーム | 実装 |
 |---|---|---|
 | SBC → Main | [Orion互換72 byte指令](../specs/common/control_packet.md#cm4main-パケット72-バイト) | `0xFE`で同期し、byte 0～70の加算チェックサムを検証。64 byte本体を既存の`UPPER_CM4`入力へ渡す。種別3・5は既存の上位入力判定に従う。`FWVR`／`FWUP`は処理対象外 |
-| Main → SBC | [共通128 byteフィードバック](../specs/common/feedback_packet.md) | `AB EA`、CRC-8/ATM、最後に受理したJ13指令の`check_counter`、TX登録数を格納。メインループから8 ms間隔を目標に送信。DMA送信中または周辺基板のFW更新中はその回を見送る |
+| Main → SBC | [共通128 byteフィードバック](../specs/common/feedback_packet.md) | `AB EB`（4WS）、CRC-8/ATM、最後に受理したJ13指令の`check_counter`、TX登録数を格納。メインループから8 ms間隔を目標に送信。DMA送信中または周辺基板のFW更新中はその回を見送る |
 
 RXはDMA1 Channel3の512 byte循環バッファ、TXはChannel4の専用バッファを使う。LPUART1と両DMA IRQはBoard側が管理する。受信欠落・UARTエラー後は途中のフレームを破棄する。フレーム検証・入力の公開・フィードバックの生成はメインループで行う。
 

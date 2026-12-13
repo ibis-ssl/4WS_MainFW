@@ -49,7 +49,7 @@ void cm4_uart_encode_feedback(uint8_t out[CM4_UART_FEEDBACK_SIZE], const cm4_uar
 {
     memset(out, 0, CM4_UART_FEEDBACK_SIZE);
     out[0] = 0xabU;
-    out[1] = 0xeaU;
+    out[1] = 0xebU; /* 4WS Mainの機種識別 */
     out[3] = check_counter;
     out[4] = tx_sequence;
     out[5] = (uint8_t)feedback->error_id;
