@@ -21,7 +21,7 @@ AtlasのMain―周辺基板間の具体的なID・payload・周期・予約は[C
 
 | 対象 | 参照する契約・設計 | 本FWの状態 |
 |---|---|---|
-| 上位SBCからの指令 | [共通コマンド](../specs/common/control_packet.md)、[4WSのモード・SPI設計案](../specs/proposals/control_modes.md) | J13の72 byte指令を既存の上位入力へ渡す。物理SPIでの受信と機体出力は未実装。[SW7とOLED](design/local_modes_oled.md) |
+| 上位SBCからの指令 | [共通コマンド](../specs/common/control_packet.md)、[拡張モードの配置](../specs/common/control_modes.md)、[SPI設計案](../specs/proposals/control_modes.md) | J13の72 byte指令を既存の上位入力へ渡す。物理SPIでの受信と機体出力は未実装。[SW7とOLED](design/local_modes_oled.md) |
 | MainからCM4への帰還 | [共通128バイトfeedback](../specs/common/feedback_packet.md) | J13から取得済みの項目とCRCを格納して送信。SPI送信は未実装 |
 | SPIの物理条件・転送手順 | [SPI設計案](../specs/proposals/control_modes.md#4ws-mainへのspi転送仮仕様) | 未実装。生成設定のSPI2はslave、CM4_CSはGPIO出力のため、設計案との対応確認が必要 |
 | CAN機器通信 | [Orion CAN契約](../specs/common/orion_can.md)・[Atlas CAN](design/atlas_can.md) | Classic CAN転送、Atlas/C610のデバッグ制御、CAN2電源API、Orion受信解析を実装。[バス割当](atlas_bringup.md#バスと車輪)の実配線・車輪位置は結合時に照合 |

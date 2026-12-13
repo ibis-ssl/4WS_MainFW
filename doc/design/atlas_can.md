@@ -135,7 +135,7 @@ Mainの既存Orionデコーダーは8 byte限定で、重複IDの0x201～0x204�
 旧Atlas CSVと本書の配置が違う場合、電源の既存契約を優先し、相手実装を未確認の推測で変更しない。
 Main・ステア・電源の結合確認済みを意味しない。実装上の差・検証結果は各実装repoで管理する。
 
-管理境界は[specsとの管理境界](../specs_migration.md)、上位の責務・互換性は[Atlasのシステム設計](../../specs/proposals/atlas_can.md)を参照する。
+管理境界は[specsとの管理境界](../specs_migration.md)、上位の責務・互換性は[Atlasのシステム設計](../../specs/common/atlas_can.md)を参照する。
 
 ## 9. CAN FD案（非採用・比較履歴）
 

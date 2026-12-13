@@ -6,9 +6,9 @@
 ## specsで管理する内容
 
 - AI・CM4・Main・周辺基板の役割と制御分担：[システム構成](../specs/common/system_overview.md)。
-- 上位指令の意味・単位・モード、CM4との転送：[制御パケット](../specs/common/control_packet.md)と[4WSのモード・SPI設計](../specs/proposals/control_modes.md)。
+- 上位指令の意味・単位・モード、CM4との転送：[制御パケット](../specs/common/control_packet.md)と[拡張モードの配置](../specs/common/control_modes.md)、[SPI設計案](../specs/proposals/control_modes.md)。
 - Main→CM4→PCの帰還値の意味・配置：[共通feedback](../specs/common/feedback_packet.md)。
-- システムの停止責務・校正情報の提供・電源互換：[Atlasの責務・互換設計](../specs/proposals/atlas_can.md)。
+- システムの停止責務・校正情報の提供・電源互換：[Atlasの責務・互換設計](../specs/common/atlas_can.md)。
 - 既存Orion/電源の互換性の根拠：[Orion CAN](../specs/common/orion_can.md)と[MCU更新](../specs/common/firmware_update.md)。既存定義は変更しない。
 
 上位・システム契約とCAN接続方法を区別する。複数基板に影響するという理由だけで、CAN詳細をspecsへ複製しない。
