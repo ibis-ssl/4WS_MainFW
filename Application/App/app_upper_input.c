@@ -1,14 +1,16 @@
 /* 上位指令の復号と入力元選択。駆動の許可条件は出力側で判定する。 */
 #include "App/app_upper_input.h"
 #include <string.h>
+#include <math.h>
 
-enum { SOURCE_TIMEOUT_MS = 250, RATE_BUCKET_MS = 100, RATE_BUCKETS = 10 };
+enum { STEER_INIT = 0x10, PAD_POLAR = 0x20, SOURCE_TIMEOUT_MS = 250, RATE_BUCKET_MS = 100, RATE_BUCKETS = 10 };
 typedef struct {
     uint32_t at, count;
 } rate_bucket_t;
 typedef struct {
     bool seen, pickable;
     uint32_t at, accepted, rejected;
+    int32_t pad_vx, pad_vy;
     uint8_t data[UPPER_PACKET_SIZE];
     rate_bucket_t rate[RATE_BUCKETS];
 } input_t;
@@ -55,16 +57,45 @@ static bool rtt_speed_allowed(const uint8_t *data)
     return true;
 }
 
+/* GUIの極座標入力は通常のAI指令と区別し、受信時に一度だけ直交変換する。 */
+static bool accept_polar(input_t *input, const uint8_t *data, uint32_t now)
+{
+    if (data[23] != 3U || (data[22] & ~(PAD_POLAR | 9U)) || data[1] > 200U) { return false; }
+    if (data[22] & 8U) { input->pad_vx = input->pad_vy = 0; return true; }
+    int32_t speed = (int32_t)be16(data + 24) - 32767;
+    int32_t angle = (int32_t)be16(data + 26) - 32767;
+    int32_t limit = (int32_t)be16(data + 14) - 32767;
+    int32_t accel = (int32_t)be16(data + 12) - 32767;
+    int32_t omega = (int32_t)be16(data + 16) - 32767;
+    if (speed < 0 || speed > limit || limit < 10 || limit > 5000 || angle < -3142 || angle > 3142 ||
+        accel < 100 || accel > 20000 || omega < 100 || omega > 10000 || data[10] || data[11] ||
+        be16(data + 8) == UINT16_MAX) { return false; }
+    if (fresh(input, now) && (input->data[22] & PAD_POLAR)) {
+        unsigned int delta = (201U + data[1] - input->data[1]) % 201U;
+        if (delta == 0U || delta > 100U) { return false; }
+    }
+    input->pad_vx = (int32_t)lroundf(speed * cosf(angle * 0.001f));
+    input->pad_vy = (int32_t)lroundf(speed * sinf(angle * 0.001f));
+    return true;
+}
+
 bool app_upper_input_accept(upper_source_t source, const uint8_t *data, size_t size, uint32_t now)
 {
     if (source != UPPER_CM4 && source != UPPER_RTT) { return false; }
     input_t *input = source == UPPER_CM4 ? &cm4 : &rtt;
     if (!data || size != UPPER_PACKET_SIZE || data[0] != 0xFEU ||
         (data[23] != 3U && data[23] != 5U &&
-         !(source == UPPER_RTT && data[23] == UPPER_RTT_MANUAL)) || (data[22] & 0xF4U) != 0U) {
+         !(source == UPPER_RTT && data[23] == UPPER_RTT_MANUAL)) || (data[22] & 0xC4U) != 0U ||
+        ((data[22] & PAD_POLAR) && (source != UPPER_CM4 || !accept_polar(input, data, now))) ||
+        ((data[22] & STEER_INIT) && (source != UPPER_CM4 || data[23] != 3U ||
+            (!(data[22] & 8U) && (data[22] != STEER_INIT || data[10] || data[11] ||
+                be16(data + 24) != 32767U))))) {
         input->rejected++;
         return false;
     }
+    /* 同じ校正フレームの再送で有効期限を延長しない。 */
+    if ((data[22] & STEER_INIT) && !(data[22] & 8U) && input->seen &&
+        input->data[22] == STEER_INIT && data[1] == input->data[1]) { return false; }
     if (data[23] == 5U) {
         for (unsigned int i = 24; i < 40U; i += 2U) {
             if (be16(data + i) == UINT16_MAX) { input->rejected++; return false; }
@@ -107,6 +138,8 @@ upper_input_t app_upper_input_read(uint32_t now)
     out.kick = data[10];
     out.dribble = data[11];
     out.stop = (data[22] & 8U) != 0U;
+    out.steer_init = (data[22] & STEER_INIT) != 0U;
+    out.pad_polar = (data[22] & PAD_POLAR) != 0U;
     out.vision = (data[22] & 1U) != 0U;
     out.vision_x_mm = (int32_t)be16(data + 2) - 32767;
     out.vision_y_mm = (int32_t)be16(data + 4) - 32767;
@@ -138,6 +171,14 @@ upper_input_t app_upper_input_read(uint32_t now)
     } else {
         out.speed_mm_s = (int32_t)be16(data + 24) - 32767;
         out.drive = (uint8_t)(out.speed_mm_s != 0);
+        if (out.pad_polar) {
+            out.manual_vx_mm_s = cm4.pad_vx;
+            out.manual_vy_mm_s = cm4.pad_vy;
+            out.manual_limit_mm_s = (int32_t)be16(data + 14) - 32767;
+            out.manual_accel_mm_s2 = (int32_t)be16(data + 12) - 32767;
+            out.manual_omega_limit_mrad_s = (int32_t)be16(data + 16) - 32767;
+            out.manual_world = out.manual_heading = true;
+        }
     }
     return out;
 }

@@ -61,8 +61,11 @@ static steering_t steering[BOARD_CAN_COUNT];
 static motor_debug_state_t motion;
 static user_switch_t raw_key, running_key;
 static bool raw_mode, mode_active, neutral_seen;
+static bool network_init, network_latched;
 static bool fault, fault_handled, interrupted, rtt_motion, remote_button_motion;
 static bool manual_armed, manual_active;
+static upper_source_t manual_source;
+static uint8_t manual_mode;
 static float manual_yaw;
 static float manual_vx, manual_vy, manual_omega;
 static const char *manual_reason = "NONE";
@@ -70,7 +73,7 @@ static uint8_t init_waiting, init_observed;
 static uint8_t stop_repeats[BOARD_CAN_COUNT];
 static uint32_t mode_at, input_at, motion_at, last_process, last_state, last_angle, last_drive_cycle, last_stop;
 static uint32_t rtt_keep_at;
-static uint8_t rtt_init_mode;
+static uint8_t init_mode;
 static const char *rtt_calibration = "IDLE";
 static float ramped_rpm;
 typedef struct {
@@ -321,6 +324,7 @@ static void begin_stop(uint32_t now)
     }
     motion = MOTOR_DEBUG_OFF;
     neutral_seen = false;
+    network_init = false;
     rtt_motion = false;
     remote_button_motion = false;
     manual_armed = manual_active = false;
@@ -723,8 +727,9 @@ static bool manual_targets(const upper_input_t *input, float dt, float battery_v
     float omega = input->manual_omega_mrad_s * 0.001f;
     if (input->manual_heading) {
         float error = remainderf(input->heading_mrad * 0.001f - manual_yaw, 6.283185307f);
+        float max_omega = input->pad_polar ? input->manual_omega_limit_mrad_s * 0.001f : 10.0f;
         omega = fabsf(error) < 0.0174533f ? 0.0f :
-            copysignf(fminf(10.0f, sqrtf(2.0f * manual_yaw_accel * fabsf(error))), error);
+            copysignf(fminf(max_omega, sqrtf(2.0f * manual_yaw_accel * fabsf(error))), error);
     }
 
     float speed_scale = manual_speed_scale(vx, vy, omega, limit);
@@ -933,6 +938,19 @@ static void start_bench(const char *argument, uint32_t now)
 
 const char *app_motor_rtt_calibration(void) { return rtt_calibration; }
 
+/* RTTとUARTで同じ開始条件を使い、校正の継続元だけを分ける。 */
+static bool start_allowed(motor_debug_state_t action, uint32_t now, uint8_t selected)
+{
+    bool upper_calibration = action == MOTOR_DEBUG_INIT && selected <= 2U;
+    bool allowed = upper_calibration || (selected == DEBUG_MODE_CODE && neutral_seen && mode_active);
+    if (upper_calibration) {
+        for (unsigned int i = 0; i < WHEEL_COUNT; ++i) { allowed &= wheel_stopped(&wheels[i], now); }
+    }
+    return app_board_reset_status() == BOARD_RESET_READY && !app_steer_update_locked() &&
+        !app_power_update_locked() && power_board_battery_fresh(now) && app_motor_debug_idle() &&
+        allowed && !fault && !any_stop_pending() && !bench_trace && motion_ready(action, now, true);
+}
+
 void app_motor_debug_rtt_command(const char *command, uint32_t now, uint8_t selected)
 {
     if (strcmp(command, "status") == 0) { rtt_status(now); return; }
@@ -962,15 +980,7 @@ void app_motor_debug_rtt_command(const char *command, uint32_t now, uint8_t sele
     bool positive = strcmp(command, "drive+") == 0;
     if (!initialize && !positive && strcmp(command, "drive-") != 0) { return; }
     motor_debug_state_t action = initialize ? MOTOR_DEBUG_INIT : MOTOR_DEBUG_DRIVE;
-    bool upper_calibration = initialize && selected <= 2U;
-    bool allowed_mode = upper_calibration || (selected == DEBUG_MODE_CODE && neutral_seen && mode_active);
-    if (upper_calibration) {
-        for (unsigned int i = 0; i < WHEEL_COUNT; ++i) { allowed_mode &= wheel_stopped(&wheels[i], now); }
-    }
-    if (app_board_reset_status() != BOARD_RESET_READY || app_steer_update_locked() || app_power_update_locked() ||
-        !power_board_battery_fresh(now) ||
-        !app_motor_debug_idle() || !allowed_mode || fault || any_stop_pending() || bench_trace ||
-        !motion_ready(action, now, true)) {
+    if (!start_allowed(action, now, selected)) {
         board_debug_rtt_write(initialize ? "REJECT init\n" : "REJECT drive\n");
         return;
     }
@@ -980,7 +990,7 @@ void app_motor_debug_rtt_command(const char *command, uint32_t now, uint8_t sele
     rtt_motion = true;
     rtt_keep_at = now;
     if (initialize) {
-        rtt_init_mode = selected;
+        init_mode = selected;
         rtt_calibration = "RUNNING";
         manual_armed = false;
     }
@@ -990,6 +1000,7 @@ void app_motor_debug_rtt_command(const char *command, uint32_t now, uint8_t sele
 
 static bool motion_released(user_switch_t key, uint32_t now)
 {
+    if (network_init) { return key != USER_SWITCH_NONE; }
     if (rtt_motion) {
         /* 通信が途絶した校正を継続しない。速度試験は最長2.2秒の単発。 */
         bool timed_out = motion == MOTOR_DEBUG_INIT ?
@@ -1005,7 +1016,10 @@ static void process_manual(uint32_t now, const upper_input_t *input)
 {
     if (input->stop) {
         if (manual_active) { manual_reason = "STOP"; begin_stop(now); send_stops(now); }
-        else if (motion_ready(MOTOR_DEBUG_DRIVE, now, true)) { manual_armed = true; }
+        else if (motion_ready(MOTOR_DEBUG_DRIVE, now, true)) {
+            manual_armed = true;
+            manual_source = input->source;
+        }
         return;
     }
     if (!manual_active) {
@@ -1053,6 +1067,16 @@ int app_motor_manual_yaw_mrad(void)
 
 void app_motor_debug_process(uint32_t now, uint8_t selected, user_switch_t key, bool remote_button)
 {
+    upper_input_t upper = app_upper_input_read(now);
+    bool requested = upper.source == UPPER_CM4 && upper.steer_init && !upper.stop;
+    bool rising = requested && !network_latched;
+    /* 途絶、完了、開始拒否の後も、明示的な解除を受けるまで再開しない。 */
+    if (upper.source == UPPER_CM4) { network_latched = upper.steer_init; }
+    if (network_init && (!requested || selected != init_mode || app_steer_update_locked() ||
+        app_power_update_locked() || app_board_reset_status() != BOARD_RESET_READY)) {
+        begin_stop(now);
+        send_stops(now);
+    }
     if (remote_button_motion && !remote_button) { begin_stop(now); }
     if (app_steer_update_locked() || app_power_update_locked()) {
         if (manual_active || manual_armed) { manual_reason = "FW_UPDATE"; }
@@ -1089,16 +1113,27 @@ void app_motor_debug_process(uint32_t now, uint8_t selected, user_switch_t key, 
     }
 
     if (key != raw_key) { raw_key = key; input_at = now; }
-    if (rtt_motion && motion == MOTOR_DEBUG_INIT && selected != rtt_init_mode) { begin_stop(now); }
+    if (rtt_motion && motion == MOTOR_DEBUG_INIT && selected != init_mode) { begin_stop(now); }
 
-    upper_input_t upper = selected == MANUAL_MODE_CODE ? app_upper_input_read(now) : (upper_input_t){0};
+    if (rising && !expired && key == USER_SWITCH_NONE && !remote_button &&
+        start_allowed(MOTOR_DEBUG_INIT, now, selected)) {
+        begin_motion(MOTOR_DEBUG_INIT, USER_SWITCH_CENTER, now);
+        network_init = true;
+        init_mode = selected;
+        manual_armed = neutral_seen = false;
+    }
     const char *manual_block = NULL;
-    if (selected != MANUAL_MODE_CODE) { manual_block = "SW7"; }
+    bool polar = upper.source == UPPER_CM4 && upper.pad_polar;
+    if ((polar ? selected > 2U : selected != MANUAL_MODE_CODE) ||
+        ((manual_active || manual_armed) && selected != manual_mode)) { manual_block = "SW7"; }
     else if (expired) { manual_block = "LOOP"; }
     else if (fault) { manual_block = "FAULT"; }
     else if (key != USER_SWITCH_NONE || fresh(now, input_at, DEBOUNCE_MS)) { manual_block = "BUTTON"; }
-    else if (upper.source != UPPER_RTT || upper.mode != UPPER_RTT_MANUAL || upper.rtt.age_ms >= MANUAL_LEASE_MS) {
-        manual_block = "RTT";
+    else if ((manual_active || manual_armed) && upper.source != manual_source) {
+        manual_block = manual_source == UPPER_CM4 ? "CM4" : "RTT";
+    } else if (upper.source == UPPER_CM4 ? (!upper.pad_polar || upper.cm4.age_ms >= MANUAL_LEASE_MS) :
+               (upper.source != UPPER_RTT || upper.mode != UPPER_RTT_MANUAL || upper.rtt.age_ms >= MANUAL_LEASE_MS)) {
+        manual_block = upper.source == UPPER_CM4 ? "CM4" : "RTT";
     } else if (!power_board_battery_fresh(now) || !power_board_supply_on()) { manual_block = "POWER"; }
     else if (steering[0].range_step != RANGE_READ_COUNT || steering[1].range_step != RANGE_READ_COUNT ||
              (manual_active && interrupted) || !motion_ready(MOTOR_DEBUG_DRIVE, now, false)) { manual_block = "FEEDBACK"; }
@@ -1143,10 +1178,11 @@ void app_motor_debug_process(uint32_t now, uint8_t selected, user_switch_t key, 
         read_ranges(now);
     }
     if (manual_block == NULL && (manual_active || motion == MOTOR_DEBUG_OFF)) {
+        manual_mode = selected;
         process_manual(now, &upper);
         return;
     }
-    if (!mode_active && !(rtt_motion && motion == MOTOR_DEBUG_INIT)) { return; }
+    if (!mode_active && !network_init && !(rtt_motion && motion == MOTOR_DEBUG_INIT)) { return; }
     if (motion == MOTOR_DEBUG_OFF && !fresh(now, input_at, DEBOUNCE_MS)) {
         if (key == USER_SWITCH_NONE) {
             neutral_seen = true;
