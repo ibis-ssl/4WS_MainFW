@@ -1067,6 +1067,7 @@ static void test_upper_oled(void)
     motor_ticks(40, 3500, true, 3);
     motor_ticks(190, 4095, true, 3);
     assert_oled_row(2, "S0 CRC 12345678");
+
     mock_gpio_low = 8U;
     mock_initial_angle = 123;
     motor_ticks(220, 3500, true, 3);
@@ -1074,6 +1075,36 @@ static void test_upper_oled(void)
     /* ページ送りのボタンを押したままモードを変えても、固定画面を維持する。 */
     motor_ticks(160, 3500, true, 3);
     assert_oled_row(2, "G0    123 S3");
+
+    mock_gpio_low = 0U;
+    motor_ticks(100, 4095, true, 3);
+    /* 中央で概要、右5回で操舵。未校正でも温度を表示し、失効後に古い値を消す。 */
+    motor_ticks(40, 0, true, 3);
+    motor_ticks(40, 4095, true, 3);
+    for (unsigned int i = 0; i < 5U; ++i) {
+        motor_ticks(40, 1500, true, 3);
+        motor_ticks(40, 4095, true, 3);
+    }
+    motor_ticks(180, 4095, true, 3);
+    assert_oled_row(0, "06/18 STEER MRAD");
+    motor_ticks(180, 4095, true, 3);
+    assert_oled_row(6, "G0   NO RX G1   NO RX");
+    mock_steer_can2_invalid = true;
+    motor_ticks(180, 4095, true, 2);
+    assert_oled_row(4, "G2 UNCAL");
+    inject(0, 0x290U, (const uint8_t[8]){0x31, 1, 0xFF, 0xFF});
+    inject(1, 0x292U, (const uint8_t[8]){0, 0x80, 0, 0});
+    incoming[0][0].length = incoming[1][0].length = 4;
+    app_process();
+    rx_position[0] = rx_position[1] = 0;
+    motor_ticks(180, 4095, true, 3);
+    assert_oled_row(6, "G0   30.5C G1   -0.1C");
+    motor_ticks(180, 4095, true, 3);
+    assert_oled_row(7, "G2     N/A G3    0.0C");
+    mock_tick += 2500;
+    motor_ticks(180, 4095, true, 3);
+    assert_oled_row(7, "G2   NO RX G3   NO RX");
+    mock_steer_can2_invalid = false;
 }
 
 static uint16_t manual_limit_mm_s;

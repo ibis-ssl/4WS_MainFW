@@ -163,6 +163,27 @@ static const char *interval(char value[9], bool is_fresh, uint32_t interval_ms)
     return value;
 }
 
+/* 2軸ずつ下段に並べる。温度の有効期限はRTT・J13と共通。 */
+static void steer_temperature_rows(uint32_t now)
+{
+    steer_temperature_t temp = app_motor_debug_temperature(now);
+    for (unsigned int bus = 0; bus < 2U; ++bus) {
+        char value[2][9];
+        unsigned int first = 2U * bus;
+        for (unsigned int i = 0; i < 2U; ++i) {
+            unsigned int axis = first + i;
+            unsigned int bit = 1U << axis;
+            if (!(temp.valid_mask & bit)) {
+                (void)snprintf(value[i], sizeof(value[i]), "%s", (temp.seen_mask & bit) ? "N/A" : "NO RX");
+                continue;
+            }
+            int t = temp.decic[axis];
+            (void)snprintf(value[i], sizeof(value[i]), "%s%d.%dC", t < 0 ? "-" : "", abs(t) / 10, abs(t) % 10);
+        }
+        row(6 + bus, "G%u%8s G%u%8s", first, value[0], first + 1U, value[1]);
+    }
+}
+
 static void cal_rows(const motor_debug_status_t *motor)
 {
     for (unsigned int i = 0; i < 4U; ++i) {
@@ -262,6 +283,7 @@ static void upper_pages(uint32_t now, const imu_status_t *imu, const power_board
             } else if (page == STEER && a->steer_fresh) { row(2 + i, "G%u UNCAL", i); }
             else { row(2 + i, "G%u %s", i, rx_mark(false, page == DRIVE ? a->drive_age_ms : a->steer_age_ms)); }
         }
+        if (page == STEER) { steer_temperature_rows(now); }
         break;
     case CAL:
         cal_rows(motor); break;
