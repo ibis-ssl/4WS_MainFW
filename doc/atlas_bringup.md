@@ -67,6 +67,8 @@ C610には公開CAN仕様で再起動指令が定義されていない。Mainは
 
 ### MainのRTT
 
+接続に失敗した場合やGUIの自動再接続で復帰しない場合は、[ST-Linkの復旧手順](stlink_recovery.md)でUSB・SWD・RTTを切り分ける。
+
 ```powershell
 openocd -c 'set MAIN_STLINK_SERIAL STLINK_SERIAL' -f ./Tool/openocd/openocd_main_rtt.cfg
 ```

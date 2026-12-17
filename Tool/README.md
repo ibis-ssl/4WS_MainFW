@@ -8,6 +8,7 @@ GUI、個別診断、解析の実装を置く。FWのビルド・書き込み・
 | `ui_shared/` | RTT GUIの速度パッド |
 | `diagnostics/` | モーター試験の記録、CAN解析・帯域試算、SWDによる診断値読取り |
 | `openocd/` | ST-Linkを使ったMain RTT接続設定 |
+| [diagnostics/stlink_recovery.ps1](diagnostics/stlink_recovery.ps1) | [ST-Linkの復旧](../doc/stlink_recovery.md)。`-Serial` でHot PlugによるUID確認、`-RestartUsb` で指定したプローブだけを再起動 |
 
 プロジェクトルートのPowerShellで `uv run` を使う。初回はuvが `.venv` を準備する。
 

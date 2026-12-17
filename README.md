@@ -72,6 +72,7 @@ powershell -NoProfile -ExecutionPolicy Bypass -File ./Script/build.ps1 -Configur
 | [CAN・IMU・OLED](doc/peripherals.md) | Orion受信形式、ICM-20602取得、SH1106診断表示、SWD読取り |
 | [ハードウェア](doc/hardware.md) | 周辺HWの定義、SW・DIPの回路図対応とIO設定、MCU・クロック・周辺機能の現行設定 |
 | [開発手順](doc/development.md) | ビルド、成果物、書き込み、CubeMX再生成 |
+| [ST-Linkの復旧](doc/stlink_recovery.md) | USB通信エラー、SWD・RTTの再接続 |
 | [VS Codeの確認記録](doc/vscode.md) | コード解析設定、拡張機能の監査結果と未確認範囲 |
 
 周辺機能の設定値は生成コードと`4WS_MainFW.ioc`から読み取った現状です。回路との整合、通信相手との仕様、実機動作は別途確認が必要です。
