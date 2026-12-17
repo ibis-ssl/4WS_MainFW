@@ -1,5 +1,6 @@
 /* 機器取得・表示はmainで行い、500 Hz制御IRQへ待機を持ち込まない。 */
 #include "App/app_monitor.h"
+#include "App/app_yaw.h"
 #include "App/app_motor_debug.h"
 #include "App/app_oled_pages.h"
 #include "App/app_power_features.h"
@@ -50,6 +51,9 @@ static void record_wheel(uint32_t now)
 
 static void record_imu(const imu_status_t *imu)
 {
+    uint32_t now = board_millis();
+    app_yaw_sample(imu, now);
+    if (!board_debug_rtt_imu_requested(now)) { return; }
     /* ch1の固定長レコード。時刻はFIFO内の順番から2 ms刻みで割り当てた近似値。 */
     struct {
         char signature[4];
@@ -66,6 +70,7 @@ static void record_imu(const imu_status_t *imu)
 void app_monitor_init(void)
 {
     imu_init();
+    app_yaw_init();
     (void)oled_init();
     report_ms = retry_ms = board_millis();
     mouse_report_ms = wheel_report_ms = report_ms;
@@ -79,8 +84,10 @@ void app_monitor_accept(board_can_bus_t bus, const board_can_frame_t *frame, boo
 }
 void app_monitor_process(void)
 {
+    imu_process(record_imu);
+    imu_status_t imu;
+    if (!imu_get_status(&imu)) { app_yaw_init(); }
     uint32_t now = board_millis();
-    imu_process(board_debug_rtt_imu_requested(now) ? record_imu : NULL);
     record_mouse(now);
     record_wheel(now);
     oled_process();
@@ -92,7 +99,6 @@ void app_monitor_process(void)
     }
     if ((uint32_t)(now - report_ms) < 100U) { return; }
     report_ms = now;
-    imu_status_t imu;
     (void)imu_get_status(&imu);
     /* 奇数は更新中、偶数は完成。SWD読取りでは停止または前後のsequence一致を確認する。 */
     app_monitor_status.sequence++;

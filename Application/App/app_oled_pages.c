@@ -1,5 +1,6 @@
 /* SH1106の8行×21桁を使う。上位制御だけ画面を送り、試験操作とは兼用しない。 */
 #include "App/app_oled_pages.h"
+#include "App/app_yaw.h"
 #include "App/app_board_reset.h"
 #include "App/app_motor_debug.h"
 #include "App/app_power_features.h"
@@ -235,7 +236,9 @@ static void upper_pages(uint32_t now, const imu_status_t *imu, const power_board
         } else { row(2, "NO ACTIVE COMMAND"); }
         row(6, "SOURCE %s", source);
         break;
-    case VISION:
+    case VISION: {
+        float yaw_deg = app_yaw_deg(now);
+        if (isfinite(yaw_deg)) { row(6, "EST %ld MDEG", lroundf(yaw_deg * 1000.0f)); }
         row(1, "%s %s", source, vision);
         if (upper.source != UPPER_NONE) {
             row(2, "AGE %uMS", upper.vision_age_ms);
@@ -246,6 +249,7 @@ static void upper_pages(uint32_t now, const imu_status_t *imu, const power_board
             }
         }
         break;
+    }
     case DRIVE:
     case STEER:
         row(1, page == DRIVE ? "ACT RPM - CMD MA" : "ACT - REF");

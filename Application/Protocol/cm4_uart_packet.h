@@ -13,7 +13,7 @@ typedef struct {
 
 typedef struct {
     uint16_t error_id;
-    float error_value, battery_v, capacitor_v, mouse_quality;
+    float imu_yaw_deg, error_value, battery_v, capacitor_v, mouse_quality;
     float motor_rps[4];
     int16_t steer_mrad[4];
     uint8_t fet_c, coil_c[2], steer_c[4];

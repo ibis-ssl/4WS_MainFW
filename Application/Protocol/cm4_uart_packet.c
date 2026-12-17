@@ -72,8 +72,8 @@ void cm4_uart_encode_feedback(uint8_t out[CM4_UART_FEEDBACK_SIZE], const cm4_uar
         out[101U + 2U * i] = (uint8_t)angle;
         out[108U + i] = feedback->steer_c[i];
     }
-    /* 姿勢・位置・オドメトリの未実装値を有効な0として配信しない。 */
-    write_float(out + 13, NAN);
+    write_float(out + 13, feedback->imu_yaw_deg);
+    /* 位置・オドメトリの未実装値を有効な0として配信しない。 */
     for (unsigned int at = 36; at <= 48; at += 4U) { write_float(out + at, NAN); }
     for (unsigned int at = 88; at <= 96; at += 4U) { write_float(out + at, NAN); }
     for (unsigned int at = 112; at < CM4_UART_FEEDBACK_SIZE; at += 4U) { write_float(out + at, NAN); }

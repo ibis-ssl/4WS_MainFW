@@ -22,7 +22,7 @@ sources = [
     'Application/App/app_board_reset.c',
     'Application/App/app_host_rtt.c', 'Application/App/app_steer_update.c',
     'Application/App/app_power_features.c', 'Application/App/app_power_update.c',
-    'Tests/test_peripherals.c', 'Application/App/app_monitor.c',
+    'Tests/test_peripherals.c', 'Application/App/app_monitor.c', 'Application/App/app_yaw.c',
     'Application/App/app_oled_pages.c', 'Application/App/app_upper_input.c',
     'Application/App/app_cm4_uart.c', 'Application/Board/board_cm4_uart.c', 'Application/Protocol/cm4_uart_packet.c',
     'Application/Board/board_imu_spi.c', 'Application/Board/board_oled_i2c.c',

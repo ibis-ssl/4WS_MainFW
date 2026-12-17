@@ -21,6 +21,7 @@
 #include "App/app_power_update.h"
 #include "App/app_upper_input.h"
 #include "App/app_cm4_uart.h"
+#include "App/app_yaw.h"
 #include "Protocol/cm4_uart_packet.h"
 #include "App/app_oled_pages.h"
 #include "Device/oled.h"
@@ -1602,6 +1603,85 @@ static void cm4_checksum(uint8_t command[CM4_UART_COMMAND_SIZE])
     command[CM4_UART_COMMAND_SIZE - 1U] = sum;
 }
 
+static void test_yaw(void)
+{
+    imu_status_t imu = {.valid = true, .gyro_z_calibrated = true};
+    uint8_t cmd[64] = {[0] = 0xfe, [22] = 9, [23] = 3, [24] = 0x7f, [25] = 0xff};
+    for (int sign = -1; sign <= 1; sign += 2) {
+        app_upper_input_init();
+        app_yaw_init();
+        assert(isnan(app_yaw_deg(0)));
+        int raw = 32767 + sign * 16384;
+        cmd[6] = raw >> 8;
+        cmd[7] = raw;
+        cmd[18] = 0; cmd[19] = 100;
+        cmd[20] = 1; cmd[21] = 0x8f; /* 399 ms */
+        assert(app_upper_input_accept(UPPER_CM4, cmd, sizeof(cmd), 499));
+        for (unsigned int t = 2; t <= 500; t += 2) {
+            imu.sampled_ms = t;
+            app_yaw_sample(&imu, t);
+        }
+        assert(fabsf(app_yaw_deg(500) - sign * 90.0f) < 0.01f);
+        cmd[6] = 0x7f; cmd[7] = 0xff;
+        assert(app_upper_input_accept(UPPER_RTT, cmd, sizeof(cmd), 500));
+        imu.sampled_ms = 502;
+        app_yaw_sample(&imu, 502); /* 501 msでは補正しない。 */
+        assert(fabsf(app_yaw_deg(502) - sign * 90.0f) < 0.01f);
+        assert(isnan(app_yaw_deg(603)));
+    }
+
+    /* 履歴不足、RTT優先、Vision無効を順に確認する。 */
+    app_upper_input_init();
+    app_yaw_init();
+    cmd[6] = 0xbf; cmd[7] = 0xff;
+    cmd[19] = cmd[20] = 0; cmd[21] = 3;
+    assert(app_upper_input_accept(UPPER_CM4, cmd, sizeof(cmd), 2));
+    imu.sampled_ms = 2;
+    app_yaw_sample(&imu, 2);
+    assert(app_yaw_deg(2) == 0.0f);
+    cmd[6] = 0x3f; cmd[21] = 0;
+    assert(app_upper_input_accept(UPPER_RTT, cmd, sizeof(cmd), 4));
+    imu.sampled_ms = 4;
+    app_yaw_sample(&imu, 4);
+    assert(fabsf(app_yaw_deg(4) + 0.09f) < 0.0001f);
+    cmd[22] = 8;
+    assert(app_upper_input_accept(UPPER_RTT, cmd, sizeof(cmd), 6));
+    imu.sampled_ms = 6;
+    app_yaw_sample(&imu, 6);
+    assert(fabsf(app_yaw_deg(6) + 0.09f) < 0.0001f);
+    cmd[22] = 9; cmd[6] = 0x7f;
+
+    /* 旋回中、過去の観測から現在までの101 msを補間する。 */
+    app_upper_input_init();
+    app_yaw_init();
+    imu.gyro_z_corrected_dps = 100.0f;
+    cmd[19] = 50; cmd[20] = 0; cmd[21] = 50;
+    assert(app_upper_input_accept(UPPER_CM4, cmd, sizeof(cmd), 499));
+    for (unsigned int t = 2; t <= 500; t += 2) {
+        imu.sampled_ms = t;
+        app_yaw_sample(&imu, t >= 498 ? 500 : t);
+    }
+    assert(fabsf(app_yaw_deg(500) - 49.9601f) < 0.0005f);
+
+    /* +179度から-179度へは正方向に2度。 */
+    app_upper_input_init();
+    app_yaw_init();
+    imu.gyro_z_corrected_dps = 895.0f;
+    for (unsigned int t = 2; t <= 200; t += 2) {
+        imu.sampled_ms = t;
+        app_yaw_sample(&imu, t);
+    }
+    cmd[19] = cmd[21] = cmd[6] = 0; cmd[7] = 182;
+    assert(app_upper_input_accept(UPPER_CM4, cmd, sizeof(cmd), 202));
+    imu.gyro_z_corrected_dps = 0.0f;
+    imu.sampled_ms = 202;
+    app_yaw_sample(&imu, 202);
+    assert(fabsf(app_yaw_deg(202) - 179.002f) < 0.0005f);
+    imu.gyro_z_calibrated = false;
+    app_yaw_sample(&imu, 204);
+    assert(isnan(app_yaw_deg(204)));
+}
+
 static void test_cm4_uart(void)
 {
     assert(app_init());
@@ -1624,6 +1704,8 @@ static void test_cm4_uart(void)
     assert(cm4_tx[3] == 42 && cm4_tx[4] == 1);
     assert(cm4_tx[100] == 0xff && cm4_tx[101] == 0xff);
     float position;
+    memcpy(&position, cm4_tx + 13, sizeof(position));
+    assert(isnan(position));
     memcpy(&position, cm4_tx + 112, sizeof(position));
     assert(isnan(position));
 
@@ -1659,7 +1741,12 @@ static void test_cm4_uart(void)
     HAL_UART_TxCpltCallback(&hlpuart1);
     app_cm4_uart_feedback(24, true);
     assert(cm4_tx_count == 1);
+    imu_status_t imu = {.valid = true, .gyro_z_calibrated = true, .sampled_ms = 32,
+                        .gyro_z_corrected_dps = 500.0f};
+    app_yaw_sample(&imu, 32);
     app_cm4_uart_feedback(32, false);
+    memcpy(&position, cm4_tx + 13, sizeof(position));
+    assert(fabsf(position - 1.0f) < 0.0001f);
     assert(cm4_tx_count == 2 && cm4_tx[3] == 43 && cm4_tx[4] == 2);
     HAL_UART_TxCpltCallback(&hlpuart1);
 
@@ -1710,7 +1797,7 @@ int main(int argc, char **argv)
     if (argc>1 && strcmp(argv[1],"power")==0) { test_power_supply(); puts("PASS: power keepalive, HV standby and shutdown"); return 0; }
     if (argc>1 && strcmp(argv[1],"power-bench")==0) { test_power_bench(); puts("PASS: power limits, mouse and kicker mode interlock"); return 0; }
     if (argc>1 && strcmp(argv[1],"upper-oled")==0) { test_upper_oled(); puts("PASS: SW7, RTT priority, firmware IDs and OLED pages"); return 0; }
-    if (argc>1 && strcmp(argv[1],"cm4-uart")==0) { test_cm4_uart(); puts("PASS: Orion-compatible J13 UART and feedback"); return 0; }
+    if (argc>1 && strcmp(argv[1],"cm4-uart")==0) { test_yaw(); test_cm4_uart(); puts("PASS: Orion-compatible J13 UART and feedback"); return 0; }
     if (argc>1 && strcmp(argv[1],"rtt-buttons")==0) { test_rtt_buttons(); puts("PASS: RTT button mode, release, lease and physical takeover"); return 0; }
     if (argc>1 && strcmp(argv[1],"rtt-manual")==0) { test_rtt_manual(); puts("PASS: RTT manual drive, steering, lease and mode interlocks"); return 0; }
     if (argc>1 && strcmp(argv[1],"rtt-manual-voltage")==0) { test_rtt_manual_voltage(); puts("PASS: RTT manual motoring limit uses the battery voltage"); return 0; }

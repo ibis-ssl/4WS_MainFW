@@ -1,5 +1,6 @@
 /* J13の受信指令を上位入力へ渡し、取得済みの基板状態を共通feedbackへ格納する。 */
 #include "App/app_cm4_uart.h"
+#include "App/app_yaw.h"
 #include "App/app_motor_debug.h"
 #include "App/app_power_features.h"
 #include "App/app_upper_input.h"
@@ -45,6 +46,7 @@ void app_cm4_uart_feedback(uint32_t now, bool maintenance)
 
     cm4_uart_feedback_t feedback = {.battery_v = NAN, .capacitor_v = NAN, .mouse_quality = NAN};
     power_board_status_t power;
+    feedback.imu_yaw_deg = app_yaw_deg(now);
     if (power_board_get_status(POWER_BOARD_CAN_BUS, &power)) {
         if (power_board_battery_fresh(now)) { feedback.battery_v = power.battery_voltage; }
         if (power.capacitor_valid && now - power.capacitor_ms < POWER_TELEMETRY_MAX_AGE_MS) {

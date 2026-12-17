@@ -55,6 +55,7 @@ target_sources(${CMAKE_PROJECT_NAME} PRIVATE
     Application/App/app_monitor.c
     Application/App/app_oled_pages.c
     Application/App/app_upper_input.c
+    Application/App/app_yaw.c
     Application/App/app_motor_debug.c
     Application/App/app_control.c
     Application/App/app_cm4_uart.c
