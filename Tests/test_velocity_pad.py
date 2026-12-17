@@ -1,13 +1,11 @@
-"""Tests for the chassis simulator mouse velocity pad."""
+"""Main RTT GUIの速度パッドの入力変換とマウス操作を検証する。"""
+
 
 import math
-from pathlib import Path
-import sys
 from types import SimpleNamespace
 import unittest
 
-
-from chassis_sim.mouse_pad import VelocityPad, pointer_to_velocity  # noqa: E402
+from ui_shared.velocity_pad import VelocityPad, pointer_to_velocity
 
 
 class PointerConversionTest(unittest.TestCase):

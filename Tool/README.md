@@ -5,9 +5,8 @@ GUI、個別診断、解析の実装を置く。FWのビルド・書き込み・
 | 配置 | 内容 |
 |---|---|
 | `main_rtt/` | RTT GUIとTCP通信・パケット変換 |
-| `ui_shared/` | RTT GUIとシミュレーターで共用する速度パッド |
+| `ui_shared/` | RTT GUIの速度パッド |
 | `diagnostics/` | モーター試験の記録、CAN解析・帯域試算、SWDによる診断値読取り |
-| `simulation/` | 4WSのオフラインシミュレーター、試合プロファイルの再生・比較 |
 | `openocd/` | ST-Linkを使ったMain RTT接続設定 |
 
 プロジェクトルートのPowerShellで `uv run` を使う。初回はuvが `.venv` を準備する。
@@ -21,7 +20,6 @@ GUI、個別診断、解析の実装を置く。FWのビルド・書き込み・
 | `uv run estimate-atlas-can` | CAN帯域の試算。Mainの試験周期を使う場合は `--c610-command-hz 100` |
 | `uv run c610-bench --arm` | 車輪を浮かせたG0の正転300 rpmで制御項を比較し、Mainの周期計測値を記録する。[比較試験](../doc/atlas_bringup.md#c610のg0比較試験) |
 | `uv run record-imu-rtt --seconds 15` | RTT GUIと同じ接続のch1からIMUの500 HzデータをCSVに記録する。[記録手順](../doc/peripherals.md#rttで走行中のimuを記録) |
-| `uv run --extra simulation chassis-sim` | 4WSのGUIシミュレーター。CLIは `--headless` を指定する。[起動・設定](../doc/chassis_simulator.md) |
 | `uv run read-monitor` | `app_monitor_status` のSWD読取り。`--serial` 必須、`--elf` で実機に書いたELFを指定 |
 | `uv run read-oled-timing` | OLED計測RAMのSWD読取り。`--serial` 必須、`--elf` と `--output` を指定可能 |
 

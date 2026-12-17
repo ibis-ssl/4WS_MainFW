@@ -1,6 +1,6 @@
 # M2006の電圧余裕を用いた駆動力判定
 
-2026-11-22、RTT手動駆動の参照加速度と荷重移動FFに、CAN2電源基板のバッテリー電圧と各輪のC610回転数を用いた駆動力判定を追加した。[定数の算出根拠](../../design/chassis_simulator_model.md#m2006の巻線と電流上限)
+2026-11-22、RTT手動駆動の参照加速度と荷重移動FFに、CAN2電源基板のバッテリー電圧と各輪のC610回転数を用いた駆動力判定を追加した。[定数の算出根拠](../../design/m2006_current.md#m2006の巻線と電流上限)
 
 - `uv run --locked ./Script/test_drivers.py` が正常終了。4輪16,000 rpm、直進加速度5 m/s²の模擬入力で、24 V時は後輪FF約1.85 A、22.2 Vへの変更後は約1.19 Aになることを確認した。
 - `./Script/build.ps1 -Configuration Debug` と `./Script/build.ps1 -Configuration Release` が正常終了。

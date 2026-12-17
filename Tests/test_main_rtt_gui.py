@@ -158,13 +158,23 @@ class ProbeTests(unittest.TestCase):
 
 
 class ReconnectTests(unittest.TestCase):
-    def test_reconnect_drops_all_transmit_state(self):
+    def create_root(self):
         try:
             root = tk.Tk()
         except tk.TclError as error:
             self.skipTest(str(error))
         root.withdraw()
         self.addCleanup(root.destroy)
+        # 次のTk画面で前の接続先検索やポーリングが実行されないようにする。
+        def cancel_pending():
+            for job in root.tk.splitlist(root.tk.call("after", "info")):
+                root.after_cancel(job)
+
+        self.addCleanup(cancel_pending)
+        return root
+
+    def test_reconnect_drops_all_transmit_state(self):
+        root = self.create_root()
         original, reconnect = Mock(), Mock()
         original.thread.is_alive.return_value = False
         reconnect.events.get_nowait.side_effect = Empty
@@ -193,12 +203,7 @@ class ReconnectTests(unittest.TestCase):
             self.assertFalse(gui.manual_enable.get())
 
     def test_dualsense_hotplug_stops_and_does_not_restore_gui_targets(self):
-        try:
-            root = tk.Tk()
-        except tk.TclError as error:
-            self.skipTest(str(error))
-        root.withdraw()
-        self.addCleanup(root.destroy)
+        root = self.create_root()
         device = Mock(poll=Mock(return_value=None))
         device.name = "DualSense Wireless Controller"
         with (tempfile.TemporaryDirectory() as directory,
