@@ -528,6 +528,7 @@ static bool inject_startup_reply(unsigned int bus)
 }
 
 static bool wide_range;
+static int32_t plant_edge[4];
 static bool inject_range_reply(unsigned int bus)
 {
     static unsigned int last_sequence[2];
@@ -536,7 +537,8 @@ static bool inject_range_reply(unsigned int bus)
     if (!request || request->data[3] == last_sequence[bus]) { return false; }
     last_sequence[bus] = request->data[3];
     uint8_t data[8] = {0xD4, 0x8A, request->data[2], request->data[3]};
-    const int32_t edge = wide_range ? 540000 : (bus == 0U && (data[2] & 1U) == 0U) ? 40000 : 60000;
+    unsigned index = 2U*bus + (data[2] & 1U);
+    const int32_t edge = plant_edge[index] ? plant_edge[index] : wide_range ? 540000 : (bus == 0U && (data[2] & 1U) == 0U) ? 40000 : 60000;
     int32_t value = request->data[4] == 7U ? -edge : request->data[4] == 8U ? edge : 0;
     for (unsigned int i = 0; i < 4U; ++i) { data[4U + i] = (uint8_t)((uint32_t)value >> (8U * i)); }
     inject(bus, id + 1U, data);
@@ -549,6 +551,8 @@ static int16_t mock_angle[4];
 static uint8_t mock_initial_angle;
 static uint8_t mock_g0_rpm;
 static uint16_t mock_all_rpm;
+static bool plant_enabled;
+static int16_t plant_rpm[4];
 static float mock_battery_voltage = 24.0f;
 static void motor_ticks(unsigned int ms, uint16_t key_adc, bool c610_can2, uint8_t calibration_state)
 {
@@ -580,8 +584,16 @@ static void motor_ticks(unsigned int ms, uint16_t key_adc, bool c610_can2, uint8
                 if (bus == 0 || c610_can2) {
                     uint8_t feedback[8] = {0, 0, (uint8_t)(mock_all_rpm >> 8U), (uint8_t)mock_all_rpm};
                     if (bus == 0 && mock_all_rpm == 0U) { feedback[3] = mock_g0_rpm; }
+                    if (plant_enabled) {
+                        feedback[2] = (uint16_t)plant_rpm[first] >> 8;
+                        feedback[3] = (uint8_t)plant_rpm[first];
+                    }
                     inject(bus, (uint16_t)(0x201U + first), feedback);
                     feedback[3] = (uint8_t)mock_all_rpm;
+                    if (plant_enabled) {
+                        feedback[2] = (uint16_t)plant_rpm[first+1] >> 8;
+                        feedback[3] = (uint8_t)plant_rpm[first+1];
+                    }
                     if (!has_reply) { inject(bus, (uint16_t)(0x202U + first), feedback); }
                 }
             }
@@ -2160,8 +2172,67 @@ static void test_arc(bool replay, int sign, int mode, int agility)
     }
 }
 
+/* 外部モデルから2 msごとにIMU・CAN帰還を受け、実制御の目標角と電流指令を返す。
+ * 初回は停止パケットを渡す。以後は指令更新周期だけ64バイトを16進で付加する。 */
+static int plant_loop(int argc, char **argv)
+{
+    if (argc!=6) { return 2; }
+    for (unsigned i=0; i<4; ++i) {
+        long limit = strtol(argv[i+2],NULL,10);
+        if (limit<1571 || limit>31415) { return 2; }
+        /* Mainが30度の余白を引いた後で指定の指令範囲に一致させる。 */
+        plant_edge[i] = 30001 + (int32_t)ceil(limit/0.01745329252);
+    }
+    wide_range = plant_enabled = true;
+    assert(app_init());
+    mock_gpio_low = 0;
+    manual_warmup();
+    char line[384];
+    bool armed = false;
+    while (fgets(line, sizeof line, stdin)) {
+        char *next;
+        mock_battery_voltage = strtof(line,&next);
+        if (next==line || !(mock_battery_voltage>0 && mock_battery_voltage<60)) { return 2; }
+        for (int i=0; i<9; ++i) {
+            char *start = next;
+            long value = strtol(start,&next,10);
+            if (start==next || value<-32767 || value>32767) { return 2; }
+            if (!i) { mock_gyro_z = (int16_t)value; }
+            else if (i<=4) { mock_angle[i-1] = (int16_t)value; }
+            else { plant_rpm[i-5] = (int16_t)value; }
+        }
+        if (*next==' ') {
+            ++next;
+            if (strspn(next,"0123456789abcdefABCDEF") != 128) { return 2; }
+            uint8_t data[64];
+            for (unsigned i=0; i<64; ++i) {
+                char pair[3] = {next[2*i],next[2*i+1],0};
+                data[i] = (uint8_t)strtol(pair,NULL,16);
+            }
+            if (!armed && !(data[22]&8)) { return 2; }
+            if (!app_upper_input_accept(UPPER_CM4,data,64,mock_tick)) { return 3; }
+        } else if (!armed || (*next!='\n' && *next!='\r')) { return 2; }
+        can_sent_count[0] = can_sent_count[1] = 0;
+        motor_ticks(armed ? 2 : 20,4095,true,3);
+        if (armed && app_motor_j13_state()!=J13_ACTIVE) {
+            fprintf(stderr,"J13 state=%d reason=%s\n",app_motor_j13_state(),app_motor_manual_status());
+            return 4;
+        }
+        armed = true;
+        motor_debug_status_t s = app_motor_debug_snapshot(mock_tick);
+        printf("%.6f %.6f",s.vx,s.vy);
+        for (unsigned i=0; i<4; ++i) {
+            printf(" %d %d %d",s.axes[i].steer_target_mrad,s.axes[i].drive_command_ma,s.axes[i].drive_target_rpm);
+        }
+        puts("");
+        fflush(stdout);
+    }
+    return 0;
+}
+
 int main(int argc, char **argv)
 {
+    if (argc>1 && strcmp(argv[1],"plant")==0) { return plant_loop(argc,argv); }
     if (argc>1 && strcmp(argv[1],"arc-replay")==0) {
         test_arc(true,1,argc>2?atoi(argv[2]):5,argc>3?atoi(argv[3]):255);
         return 0;
