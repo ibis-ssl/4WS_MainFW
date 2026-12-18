@@ -1,5 +1,6 @@
 #include "App/app_motor_debug.h"
 #include "App/app_control.h"
+#include "App/app_yaw.h"
 #include "App/app_board_reset.h"
 #include "App/app_steer_update.h"
 #include "App/app_power_update.h"
@@ -67,6 +68,7 @@ static bool manual_armed, manual_active;
 static upper_source_t manual_source;
 static uint8_t manual_mode;
 static float manual_yaw;
+static yaw_gyro_t manual_origin;
 static float manual_vx, manual_vy, manual_omega;
 static const char *manual_reason = "NONE";
 static uint8_t init_waiting, init_observed;
@@ -553,7 +555,7 @@ static const float manual_y[WHEEL_COUNT] = {-0.052f, -0.044f, 0.044f, 0.052f};
 static const float manual_mass_kg = 2.0f;
 static const float manual_cg_height_m = 0.030f;
 static const float rpm_per_mps = 60.0f * 3.3f / (6.283185307f * 0.009f);
-static const float manual_yaw_accel = 50.26548f;
+static const float manual_heading_accel = 10.0f, manual_rate_accel = 50.26548f;
 static const float manual_force_per_amp = 0.005f * 3.3f / 0.009f;
 static const float manual_torque_efficiency = 0.8f;
 static const float manual_traction_efficiency = 0.8f;
@@ -695,7 +697,7 @@ static bool manual_forces(float ax, float ay, float alpha, const manual_vec_t di
     return true;
 }
 
-static bool manual_targets(const upper_input_t *input, float dt, float battery_voltage)
+static bool manual_targets(const upper_input_t *input, float dt, float battery_voltage, float measured_omega)
 {
     float angles[WHEEL_COUNT];
     manual_vec_t headings[WHEEL_COUNT], directions[WHEEL_COUNT], force[WHEEL_COUNT];
@@ -709,8 +711,6 @@ static bool manual_targets(const upper_input_t *input, float dt, float battery_v
         float voltage_limited_current = (effective_voltage - back_emf) / manual_winding_resistance;
         motoring_current[i] = fminf(manual_current_limit, fmaxf(0.0f, voltage_limited_current));
     }
-    float measured_omega = measured_wheel_motion(headings).yaw_rad_s;
-    manual_yaw = remainderf(manual_yaw + dt * measured_omega, 6.283185307f);
     float vx = input->manual_vx_mm_s * 0.001f, vy = input->manual_vy_mm_s * 0.001f;
     float limit = input->manual_limit_mm_s * 0.001f;
     float translation = hypotf(vx, vy);
@@ -726,10 +726,8 @@ static bool manual_targets(const upper_input_t *input, float dt, float battery_v
     }
     float omega = input->manual_omega_mrad_s * 0.001f;
     if (input->manual_heading) {
-        float error = remainderf(input->heading_mrad * 0.001f - manual_yaw, 6.283185307f);
-        float max_omega = input->pad_polar ? input->manual_omega_limit_mrad_s * 0.001f : 10.0f;
-        omega = fabsf(error) < 0.0174533f ? 0.0f :
-            copysignf(fminf(max_omega, sqrtf(2.0f * manual_yaw_accel * fabsf(error))), error);
+        float max_omega = input->pad_polar ? input->manual_omega_limit_mrad_s * 0.001f : 1.0f;
+        omega = app_yaw_heading_rate(input->heading_mrad * 0.001f, manual_yaw, measured_omega, max_omega);
     }
 
     float speed_scale = manual_speed_scale(vx, vy, omega, limit);
@@ -751,7 +749,7 @@ static bool manual_targets(const upper_input_t *input, float dt, float battery_v
         norm = hypotf(along / speed * (accel_limit / brake_limit), lateral);
     }
     if (norm > accel_limit) { ax *= accel_limit / norm; ay *= accel_limit / norm; }
-    float alpha = clamp((omega - manual_omega) / dt, manual_yaw_accel);
+    float alpha = clamp((omega - manual_omega) / dt, input->manual_heading ? manual_heading_accel : manual_rate_accel);
     for (unsigned int i = 0; i < WHEEL_COUNT; ++i) {
         manual_vec_t trial = manual_wheel_velocity(manual_vx + (ax - rotation_x) * dt,
             manual_vy + (ay - rotation_y) * dt, manual_omega + alpha * dt, i);
@@ -1012,7 +1010,7 @@ static bool motion_released(user_switch_t key, uint32_t now)
     return key != running_key && (motion != MOTOR_DEBUG_INIT || key != USER_SWITCH_NONE);
 }
 
-static void process_manual(uint32_t now, const upper_input_t *input)
+static void process_manual(uint32_t now, const upper_input_t *input, const yaw_gyro_t *gyro)
 {
     if (input->stop) {
         if (manual_active) { manual_reason = "STOP"; begin_stop(now); send_stops(now); }
@@ -1028,6 +1026,7 @@ static void process_manual(uint32_t now, const upper_input_t *input)
         begin_motion(MOTOR_DEBUG_DRIVE, USER_SWITCH_NONE, now);
         manual_active = true;
         manual_reason = "NONE";
+        manual_origin = *gyro;
         manual_yaw = 0.0f;
         manual_vx = manual_vy = manual_omega = 0.0f;
         for (unsigned int i = 0; i < WHEEL_COUNT; ++i) {
@@ -1036,6 +1035,7 @@ static void process_manual(uint32_t now, const upper_input_t *input)
             board->range[axis].target_mrad = limit_target(board->axes[axis].angle_mrad, &board->range[axis]);
         }
     }
+    manual_yaw = remainderf(gyro->angle_rad - manual_origin.angle_rad, 6.283185307f);
     uint32_t cycle = app_control_cycle();
     uint32_t elapsed = cycle - last_drive_cycle;
     if (elapsed == 0U) { return; }
@@ -1044,7 +1044,7 @@ static void process_manual(uint32_t now, const upper_input_t *input)
     const char *reason = NULL;
     power_board_status_t power;
     if (!power_board_get_status(POWER_BOARD_CAN_BUS, &power) || power.battery_voltage <= 0.0f) { reason = "POWER"; }
-    else if (!manual_targets(input, dt, power.battery_voltage)) { reason = "ANGLE"; }
+    else if (!manual_targets(input, dt, power.battery_voltage, gyro->rate_rad_s)) { reason = "ANGLE"; }
     else if (!send_steering(now) || !send_drive(now, elapsed)) { reason = "CAN_TX"; }
     if (reason != NULL) {
         manual_reason = reason;
@@ -1138,6 +1138,7 @@ void app_motor_debug_process(uint32_t now, uint8_t selected, user_switch_t key, 
         init_mode = selected;
         manual_armed = neutral_seen = false;
     }
+    yaw_gyro_t gyro;
     const char *manual_block = NULL;
     bool polar = upper.source == UPPER_CM4 && upper.pad_polar;
     if ((polar ? selected > 2U : selected != MANUAL_MODE_CODE) ||
@@ -1153,6 +1154,9 @@ void app_motor_debug_process(uint32_t now, uint8_t selected, user_switch_t key, 
     } else if (!power_board_battery_fresh(now) || !power_board_supply_on()) { manual_block = "POWER"; }
     else if (steering[0].range_step != RANGE_READ_COUNT || steering[1].range_step != RANGE_READ_COUNT ||
              (manual_active && interrupted) || !motion_ready(MOTOR_DEBUG_DRIVE, now, false)) { manual_block = "FEEDBACK"; }
+    else if (!app_yaw_gyro(now, &gyro) || (manual_active && gyro.epoch != manual_origin.epoch)) {
+        manual_block = "IMU";
+    }
     if (manual_block != NULL) {
         if (manual_active || manual_armed) { manual_reason = manual_block; }
         if (manual_active) { begin_stop(now); }
@@ -1195,7 +1199,7 @@ void app_motor_debug_process(uint32_t now, uint8_t selected, user_switch_t key, 
     }
     if (manual_block == NULL && (manual_active || motion == MOTOR_DEBUG_OFF)) {
         manual_mode = selected;
-        process_manual(now, &upper);
+        process_manual(now, &upper, &gyro);
         return;
     }
     if (!mode_active && !network_init && !(rtt_motion && motion == MOTOR_DEBUG_INIT)) { return; }

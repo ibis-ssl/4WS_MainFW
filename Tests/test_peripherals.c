@@ -13,6 +13,14 @@
 SPI_HandleTypeDef hspi1;
 I2C_HandleTypeDef hi2c1;
 static uint8_t registers[128], display_address, selected_page, selected_column;
+static void queue_imu_sample(void);
+bool mock_gyro_stream;
+int16_t mock_gyro_z;
+void mock_gyro_enable(void)
+{
+    registers[0x75] = 0x12;
+    mock_gyro_stream = true;
+}
 static uint8_t imu_fifo[BOARD_IMU_SPI_MAX_READ + 14];
 static unsigned int imu_fifo_bytes;
 static uint8_t display_ram[8][132];
@@ -56,6 +64,11 @@ HAL_StatusTypeDef HAL_SPI_TransmitReceive(SPI_HandleTypeDef *h, uint8_t *tx, uin
     if (tx[0] & 0x80U) {
         if (reg == 0x72U) {
             assert(n == 3U);
+            if (mock_gyro_stream) {
+                registers[0x47] = (uint16_t)mock_gyro_z >> 8;
+                registers[0x48] = (uint8_t)mock_gyro_z;
+                queue_imu_sample();
+            }
             rx[1] = (uint8_t)(imu_fifo_bytes >> 8U); rx[2] = (uint8_t)imu_fifo_bytes;
         } else if (reg == 0x74U) {
             unsigned int bytes = n - 1U;

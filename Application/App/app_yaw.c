@@ -10,9 +10,31 @@ static const float tau = 6.283185307f;
 static float rotation[HISTORY], yaw, travel;
 static unsigned int head, count, window;
 static uint32_t last_ms, errors;
+static yaw_gyro_t gyro;
+
+/* Visionの再同期と独立した手動操作用の積分値。再初期化をまたいで差分を取らない。 */
+bool app_yaw_gyro(uint32_t now, yaw_gyro_t *out)
+{
+    if (!count || now - last_ms > 100U) { return false; }
+    *out = gyro;
+    return true;
+}
+
+float app_yaw_heading_rate(float target_rad, float measured_rad, float rate_rad_s, float limit_rad_s)
+{
+    const float kp = 4.0f, kd = 0.2f, deadband = 0.3f * rad_per_deg;
+    float error = remainderf(target_rad - measured_rad, tau);
+    /* 境界でP項を連続にする。目標値の変化を微分せず実測角速度で減衰させる。 */
+    float proportional = copysignf(fmaxf(0.0f, fabsf(error) - deadband), error);
+    float command = kp * proportional - kd * rate_rad_s;
+    float limit = fminf(1.0f, limit_rad_s);
+    return fminf(limit, fmaxf(-limit, command));
+}
 
 void app_yaw_init(void)
 {
+    if (count) { ++gyro.epoch; }
+    gyro.angle_rad = gyro.rate_rad_s = 0.0f;
     head = count = window = 0;
     yaw = travel = rotation[0] = 0.0f;
 }
@@ -35,7 +57,7 @@ static float since_observation(unsigned int age)
 
 void app_yaw_sample(const imu_status_t *imu, uint32_t now)
 {
-    if (!imu->valid || !imu->gyro_z_calibrated) {
+    if (!imu->valid || !imu->gyro_z_calibrated || !isfinite(imu->gyro_z_corrected_dps)) {
         app_yaw_init();
         return;
     }
@@ -44,7 +66,9 @@ void app_yaw_sample(const imu_status_t *imu, uint32_t now)
     }
     last_ms = imu->sampled_ms;
     errors = imu->errors;
-    float step = imu->gyro_z_corrected_dps * (0.001f * STEP_MS * rad_per_deg);
+    gyro.rate_rad_s = imu->gyro_z_corrected_dps * rad_per_deg;
+    float step = gyro.rate_rad_s * (0.001f * STEP_MS);
+    gyro.angle_rad = remainderf(gyro.angle_rad + step, tau);
     yaw = remainderf(yaw + step, tau);
     unsigned int next = (head + 1U) & MASK;
     rotation[next] = remainderf(rotation[head] + step, 32.0f);

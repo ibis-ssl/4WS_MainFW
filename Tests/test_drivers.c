@@ -1135,11 +1135,70 @@ static void rtt_manual_command(int vx, int vy, int omega, uint8_t options, bool 
     rtt_input = "";
 }
 
+extern bool mock_gyro_stream;
+extern int16_t mock_gyro_z;
+void mock_gyro_enable(void);
+static void manual_warmup(void)
+{
+    mock_gyro_enable();
+    motor_ticks(2400, 4095, true, 3);
+    yaw_gyro_t sample;
+    assert(app_yaw_gyro(mock_tick, &sample));
+}
+
+/* 車輪の左右差と実際のヨーを独立に入力し、補正方向とIMU途絶時の停止を確認する。 */
+static void test_gyro_hold(void)
+{
+    assert(app_init());
+    mock_gpio_low = 2;
+    mock_gyro_enable();
+    motor_ticks(800, 4095, true, 3);
+    rtt_manual_command(0, 0, 0, 3, true);
+    assert(strcmp(app_motor_manual_status(), "WAIT") == 0);
+    motor_ticks(1600, 4095, true, 3);
+    mock_gyro_z = 328;
+    motor_ticks(80, 4095, true, 3);
+    mock_gyro_z = 0;
+    motor_ticks(6, 4095, true, 3);
+    rtt_manual_command(0, 0, 0, 3, true);
+    rtt_manual_command(100, 0, 0, 3, false);
+    mock_g0_rpm = 200;
+    motor_ticks(60, 4095, true, 3);
+    assert(strcmp(app_motor_manual_status(), "ACTIVE") == 0);
+    assert(app_motor_manual_yaw_mrad() == 0 && angle_mrad(0, 0) == 0);
+    mock_g0_rpm = 0;
+    mock_gyro_z = 328;
+    rtt_manual_command(100, 0, 0, 3, false);
+    motor_ticks(60, 4095, true, 3);
+    assert(app_motor_manual_yaw_mrad() >= 9 && app_motor_manual_yaw_mrad() <= 12);
+    assert(angle_mrad(0, 0) > 0 && angle_mrad(0, 1) < 0);
+    mock_gyro_stream = false;
+    for (int i = 0; i < 3; ++i) {
+        rtt_manual_command(100, 0, 0, 3, false);
+        motor_ticks(40, 4095, true, 3);
+    }
+    assert(strcmp(app_motor_manual_status(), "WAIT") == 0);
+    assert(strcmp(app_motor_manual_reason(), "IMU") == 0);
+    assert_stop(0); assert_stop(1);
+    mock_gyro_stream = true;
+    mock_gyro_z = 0;
+    motor_ticks(8, 4095, true, 3);
+    assert(strcmp(app_motor_manual_status(), "WAIT") == 0);
+    rtt_manual_command(0, 0, 0, 3, true);
+    rtt_manual_command(100, 0, 0, 3, false);
+    assert(strcmp(app_motor_manual_status(), "ACTIVE") == 0);
+    assert(app_motor_manual_yaw_mrad() == 0);
+    app_yaw_init();
+    motor_ticks(4, 4095, true, 3);
+    assert(strcmp(app_motor_manual_status(), "WAIT") == 0);
+    assert_stop(0); assert_stop(1);
+}
+
 static void test_rtt_manual(void)
 {
     assert(app_init());
     mock_gpio_low = 2;
-    motor_ticks(800, 4095, true, 3);
+    manual_warmup();
     assert(app_board_reset_status() == BOARD_RESET_READY && power_board_supply_on());
     rtt_manual_command(4000, 4000, 0, 0, false);
     assert(strcmp(rtt_output, "REJECT cmd\n") == 0);
@@ -1178,6 +1237,10 @@ static void test_rtt_manual(void)
     rtt_manual_command(300, 0, 500, 0, false);
     motor_ticks(60, 4095, true, 3);
     assert(angle_mrad(0, 0) == -165 && angle_mrad(0, 1) == 202);
+    /* G0の模擬可動範囲は±10°。旋回と横移動が重ならないように角速度を先に戻す。 */
+    rtt_manual_command(300, 0, 0, 3, false);
+    motor_ticks(60, 4095, true, 3);
+    assert(angle_mrad(0, 0) == 0 && angle_mrad(1, 1) == 0);
     rtt_manual_command(300, 30, 0, 3, false);
     upper_input_t upper = app_upper_input_read(mock_tick);
     assert(upper.manual_world && upper.manual_heading && upper.manual_vy_mm_s == 30);
@@ -1227,7 +1290,7 @@ static void test_rtt_manual_braking(void)
 {
     assert(app_init());
     mock_gpio_low = 2;
-    motor_ticks(800, 4095, true, 3);
+    manual_warmup();
     manual_limit_mm_s = 1000U;
     rtt_manual_command(0, 0, 0, 0, true);
     rtt_manual_command(1000, 0, 0, 0, false);
@@ -1252,7 +1315,7 @@ static void test_rtt_manual_voltage(void)
 {
     assert(app_init());
     mock_gpio_low = 2;
-    motor_ticks(800, 4095, true, 3);
+    manual_warmup();
     manual_limit_mm_s = 1000U;
     rtt_manual_command(0, 0, 0, 0, true);
     rtt_manual_command(1000, 0, 0, 0, false);
@@ -1285,7 +1348,7 @@ static void test_rtt_manual_slow_feedback(void)
 {
     assert(app_init());
     mock_gpio_low = 2;
-    motor_ticks(800, 4095, true, 3);
+    manual_warmup();
     rtt_manual_command(0, 0, 0, 0, true);
     mock_slow_steer_can2_silent = true;
     for (unsigned int i = 0; i < 90U; ++i) {
@@ -1306,7 +1369,7 @@ static void test_network_polar(unsigned int mode)
 {
     assert(app_init());
     mock_gpio_low = mode;
-    motor_ticks(800, 4095, true, 3);
+    manual_warmup();
     uint8_t data[64] = {[0]=0xfe, [1]=198, [8]=0x7f, [9]=0xff, [12]=0x8b, [13]=0xb7,
         [14]=0x81, [15]=0xf3, [16]=0x87, [17]=0xcf, [22]=0x21, [23]=3,
         [24]=0x81, [25]=0x2b, [26]=0x7f, [27]=0xff};
@@ -1327,6 +1390,12 @@ static void test_network_polar(unsigned int mode)
     assert(strcmp(app_motor_manual_status(), "ACTIVE") == 0);
     assert(app_motor_j13_state() == J13_ACTIVE);
     assert(app_motor_debug_snapshot(mock_tick).axes[0].drive_target_rpm > 0);
+    /* Visionの固定値とは独立して、左回転には右旋回の操舵指令を返す。 */
+    mock_gyro_z = 328;
+    motor_ticks(38, 4095, true, 3);
+    assert(app_motor_manual_yaw_mrad() > 5);
+    assert(angle_mrad(0, 0) > 0 && angle_mrad(0, 1) < 0);
+    mock_gyro_z = 0;
     assert(!app_upper_input_accept(UPPER_CM4, data, 64, mock_tick));
     data[1]=0;
     data[26]=0x86; data[27]=0x22;
@@ -1636,6 +1705,13 @@ static void cm4_checksum(uint8_t command[CM4_UART_COMMAND_SIZE])
 
 static void test_yaw(void)
 {
+    const float deg = 0.01745329252f;
+    assert(app_yaw_heading_rate(0.2f*deg, 0, 0, 2) == 0);
+    assert(fabsf(app_yaw_heading_rate(0, 0, 0.5f, 2) + 0.1f) < 1e-6f);
+    assert(fabsf(app_yaw_heading_rate(1.1f*deg, 0, 0, 2) - 4*0.8f*deg) < 1e-5f);
+    assert(fabsf(app_yaw_heading_rate(-179*deg, 179*deg, 0, 2) - 4*1.7f*deg) < 1e-5f);
+    assert(app_yaw_heading_rate(1, 0, 0, 2) == 1);
+    assert(app_yaw_heading_rate(-1, 0, 0, 0.4f) == -0.4f);
     imu_status_t imu = {.valid = true, .gyro_z_calibrated = true};
     uint8_t cmd[64] = {[0] = 0xfe, [22] = 9, [23] = 3, [24] = 0x7f, [25] = 0xff};
     for (int sign = -1; sign <= 1; sign += 2) {
@@ -1653,6 +1729,9 @@ static void test_yaw(void)
             app_yaw_sample(&imu, t);
         }
         assert(fabsf(app_yaw_deg(500) - sign * 90.0f) < 0.01f);
+        yaw_gyro_t g;
+        assert(app_yaw_gyro(500, &g) && g.angle_rad == 0 && g.rate_rad_s == 0);
+        assert(!app_yaw_gyro(601, &g));
         cmd[6] = 0x7f; cmd[7] = 0xff;
         assert(app_upper_input_accept(UPPER_RTT, cmd, sizeof(cmd), 500));
         imu.sampled_ms = 502;
@@ -1830,6 +1909,7 @@ int main(int argc, char **argv)
     if (argc>1 && strcmp(argv[1],"upper-oled")==0) { test_upper_oled(); puts("PASS: SW7, RTT priority, firmware IDs and OLED pages"); return 0; }
     if (argc>1 && strcmp(argv[1],"cm4-uart")==0) { test_yaw(); test_cm4_uart(); puts("PASS: Orion-compatible J13 UART and feedback"); return 0; }
     if (argc>1 && strcmp(argv[1],"rtt-buttons")==0) { test_rtt_buttons(); puts("PASS: RTT button mode, release, lease and physical takeover"); return 0; }
+    if (argc>1 && strcmp(argv[1],"gyro-hold")==0) { test_gyro_hold(); puts("PASS: IMU heading hold, wheel slip and gyro loss"); return 0; }
     if (argc>1 && strcmp(argv[1],"rtt-manual")==0) { test_rtt_manual(); puts("PASS: RTT manual drive, steering, lease and mode interlocks"); return 0; }
     if (argc>1 && strcmp(argv[1],"rtt-manual-voltage")==0) { test_rtt_manual_voltage(); puts("PASS: RTT manual motoring limit uses the battery voltage"); return 0; }
     if (argc>1 && strcmp(argv[1],"rtt-manual-braking")==0) { test_rtt_manual_braking(); puts("PASS: RTT manual braking and acceleration limits"); return 0; }
