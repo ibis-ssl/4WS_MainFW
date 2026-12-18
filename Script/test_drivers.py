@@ -63,7 +63,8 @@ for mode in range(3):
 subprocess.run([str(exe), 'idle-angle'], check=True, cwd=out)
 for agility in (0, 102, 255):
     subprocess.run([str(exe), 'corner', str(agility)], check=True, cwd=out)
-for scenario in ('agile', 'efficient', 'same', 'preposition'):
+    subprocess.run([str(exe), 'corner', str(agility), 'turning'], check=True, cwd=out)
+for scenario in ('agile', 'efficient', 'same', 'large', 'preposition'):
     subprocess.run([str(exe), 'allocation', scenario], check=True, cwd=out)
 subprocess.run([str(exe), 'uart-cal'], check=True, cwd=out)
 subprocess.run([str(exe), 'rtt-upper-cal'], check=True, cwd=out)

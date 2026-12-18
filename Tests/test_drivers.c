@@ -1398,7 +1398,7 @@ static void test_rtt_manual_slow_feedback(void)
 }
 
 /* 右移動中に前進へ切り替え、操舵が遅れても以前の速度を引きずらないことを確認する。 */
-static void test_corner(unsigned agility)
+static void test_corner(unsigned agility, bool turning)
 {
     wide_range=true;
     assert(app_init());
@@ -1430,6 +1430,17 @@ static void test_corner(unsigned agility)
         motor_ticks(20,4095,true,3);
         s=app_motor_debug_snapshot(mock_tick);
         assert(app_motor_j13_state()==J13_ACTIVE);
+        if (turning && j==0) {
+            for (int i=0; i<4; ++i) { mock_angle[i] = (i==0 || i==2) ? 0 : 1571; }
+        }
+        if (turning && j==5) {
+            fprintf(stderr,"corner %.3f %.3f\n",s.vx,s.vy);
+            assert(s.vy < -0.2f);
+            if (agility==255) { assert(s.vx>0.18f && s.vx<0.3f); }
+            else if (agility==102) { assert(s.vx>0.05f && s.vx<0.15f); }
+            else { assert(fabsf(s.vx)<0.01f); }
+            return;
+        }
         if (j==14) {
             assert(fabsf(s.vy)<0.08f && fabsf(s.vx)<0.1f);
             assert(abs(s.axes[0].steer_target_mrad)<100);
@@ -1449,7 +1460,7 @@ static void test_corner(unsigned agility)
     mock_all_rpm = 10404;
     motor_ticks(4,4095,true,3);
     s=app_motor_debug_snapshot(mock_tick);
-    assert(s.axes[0].drive_command_ma>500 && s.axes[0].drive_command_ma<1200);
+    assert(s.axes[0].drive_command_ma>1000 && s.axes[0].drive_command_ma<1500);
     assert(abs(s.axes[0].drive_ff_ma)<50);
 
     /* A1でも低速通知だけが欠落したときは現在角を送信し、無効角なら停止する。 */
@@ -1469,13 +1480,13 @@ static void test_corner(unsigned agility)
     assert_stop(0); assert_stop(1);
 }
 
-/* 同じ30度の誤差でも左右で横力が相殺できる場合だけ加速できる。 */
+/* 横力の相殺、同方向30度の部分加速、60度の抑止を確認する。 */
 static void test_allocation(char scenario)
 {
     assert(app_init());
     mock_gpio_low = 0;
     manual_warmup();
-    for (int i=0; i<4; i++) { mock_angle[i] = scenario != 's' && i>=2 ? -524 : 524; }
+    for (int i=0; i<4; i++) { mock_angle[i] = scenario == 'l' ? 1047 : (scenario != 's' && i>=2 ? -524 : 524); }
     uint8_t data[64] = {[0]=254, [1]=1, [8]=127, [9]=255, [12]=0x93, [13]=0x87,
         [14]=0x81, [15]=0xf3, [16]=0x87, [17]=0xcf, [22]=0x28, [23]=5,
         [24]=0x81, [25]=0x2b, [26]=127, [27]=255, [28]='A', [29]='1',
@@ -1491,6 +1502,9 @@ static void test_allocation(char scenario)
     for (int i=0; i<4; i++) {
         if (scenario=='a') {
             assert(state.axes[i].drive_target_rpm > 100 && state.axes[i].drive_ff_ma > 0);
+        } else if (scenario=='s') {
+            assert(state.axes[i].drive_target_rpm>0 && state.axes[i].drive_target_rpm<200);
+            assert(state.axes[i].drive_ff_ma>0);
         } else {
             assert(state.axes[i].drive_target_rpm==0 && state.axes[i].drive_command_ma==0);
         }
@@ -1529,6 +1543,9 @@ static void test_network_polar(unsigned int mode, bool agile)
     assert(strcmp(app_motor_manual_status(), "ACTIVE") == 0);
     assert(app_motor_j13_state() == J13_ACTIVE);
     assert(app_motor_debug_snapshot(mock_tick).axes[0].drive_target_rpm > 0);
+    motor_debug_status_t tracking = app_motor_debug_snapshot(mock_tick);
+    int feedback_ma = tracking.axes[0].drive_command_ma - tracking.axes[0].drive_ff_ma;
+    assert(abs(feedback_ma - tracking.axes[0].drive_target_rpm*(agile ? 11 : 15)) < 25);
     /* Visionの固定値とは独立して、左回転には右旋回の操舵指令を返す。 */
     mock_gyro_z = 328;
     motor_ticks(38, 4095, true, 3);
@@ -2058,7 +2075,7 @@ int main(int argc, char **argv)
     if (argc>1 && strcmp(argv[1],"rtt-manual-braking")==0) { test_rtt_manual_braking(); puts("PASS: RTT manual braking and acceleration limits"); return 0; }
     if (argc>1 && strcmp(argv[1],"rtt-manual-slow")==0) { test_rtt_manual_slow_feedback(); puts("PASS: slow calibration telemetry and fast-angle disconnect"); return 0; }
     if (argc>1 && strcmp(argv[1],"idle-angle")==0) { test_idle_angle(); puts("PASS: idle angle"); return 0; }
-    if (argc>2 && strcmp(argv[1],"corner")==0) { test_corner((unsigned)atof(argv[2])); puts("PASS: A1 corner"); return 0; }
+    if (argc>2 && strcmp(argv[1],"corner")==0) { test_corner((unsigned)atof(argv[2]),argc>3); puts("PASS: A1 corner"); return 0; }
     if (argc>2 && strcmp(argv[1],"allocation")==0) { test_allocation(argv[2][0]); puts("PASS: allocation"); return 0; }
     if (argc>2 && strcmp(argv[1],"uart-polar")==0) { test_network_polar((unsigned int)(argv[2][0]-'0'), argc>3); puts("PASS: UART polar drive"); return 0; }
     if (argc>1 && strcmp(argv[1],"uart-cal")==0) { test_network_calibration(); puts("PASS: UART calibration"); return 0; }

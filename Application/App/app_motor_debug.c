@@ -66,6 +66,7 @@ static bool raw_mode, mode_active, neutral_seen;
 static bool network_init, network_latched;
 static bool fault, fault_handled, interrupted, rtt_motion, remote_button_motion;
 static bool agile_active;
+static bool polar_active;
 static float plan_x, plan_y, plan_gate, plan_linear;
 static bool manual_armed, manual_active;
 static upper_source_t manual_source;
@@ -441,9 +442,10 @@ static int16_t scut_drive_current(wheel_t *wheel, float target_rpm, float dt, dr
         error = 0.0f;
         wheel->integral = 0.0f;
     }
-    /* A1では実舵への射影で速度目標が変わる。回転数の短周期変動を増幅しない。 */
-    bool allocated = manual_active && agile_active;
-    float proportional = (allocated ? 0.008f : drive_default.kp) * error;
+    /* 手動走行では回転数の短周期変動を抑える。ボタン試験の設定は独立させる。 */
+    bool polar = manual_active && polar_active;
+    float kp = polar ? (agile_active ? 0.011f : 0.015f) : drive_default.kp;
+    float proportional = kp * error;
     float candidate = wheel->integral + drive_default.ki * error * dt;
     /* 荷重FFを含む出力で積分飽和を判定する。測定値微分はその後に加える。 */
     float ff = manual_active ? wheel->manual_ff : 0.0f;
@@ -456,9 +458,10 @@ static int16_t scut_drive_current(wheel_t *wheel, float target_rpm, float dt, dr
     }
     float derivative = 0.0f;
     if (wheel->derivative_ready) {
-        /* 1 msで旧値重み0.3のフィルタを、経過時間に応じて同じ時定数で適用する。 */
-        float old_weight = allocated ? 0.75f : (dt == 0.002f ? 0.09f : powf(0.3f, dt * 1000.0f));
-        float raw_derivative = -(allocated ? 0.000008f : 0.00005f) * (measured - wheel->prev_rpm) / dt;
+        float kd = polar ? (agile_active ? 0.000012f : 0.000018f) : 0.00005f;
+        float weight = polar ? (agile_active ? 0.70f : 0.60f) : 0.09f;
+        float old_weight = dt == 0.002f ? weight : powf(weight, dt * 500.0f);
+        float raw_derivative = -kd * (measured - wheel->prev_rpm) / dt;
         derivative = old_weight * wheel->prev_derivative + (1.0f - old_weight) * raw_derivative;
     }
     wheel->derivative_ready = true;
@@ -773,10 +776,11 @@ static bool agile_targets(const upper_input_t *in, const manual_vec_t h[4], cons
     /* 目標の直交方向に力が漏れるときは、速度積分とFFを一緒に抑える。 */
     float norm2 = tx*tx + ty*ty;
     float side = fabsf(tx*ey-ty*ex)/(norm2+0.0001f);
-    float leak = side/(0.12f+0.28f*g);
+    /* 高機動時は横力を一部許容する。前進力が小さい場合は横力の許容量も絞る。 */
+    float progress = 1 + (tx*ex+ty*ey)/(norm2+0.0001f);
+    float leak = side/(0.12f + g*(0.28f + 0.20f*g)*fminf(1, fmaxf(0, progress/0.65f)));
     float gate = fmaxf(0, 1-leak*leak);
     if (ax*manual_vx + ay*manual_vy >= 0) { gate *= align + g*(1-align); }
-    float progress = 1 + (tx*ex+ty*ey)/(norm2+0.0001f);
     float linear = gate * fminf(1, fmaxf(0, progress));
     float angular = fminf(1, fmaxf(0, 1 + tz*ez/(tz*tz+0.0001f)));
     /* 減速は実舵の整列を待たない。旋回補正の積分も並進の許可率から分離する。 */
@@ -884,7 +888,24 @@ static bool manual_targets(const upper_input_t *input, float dt, float battery_v
             plan_x = vx*initial;
             plan_y = vy*initial;
         }
-        if (goal < 0.001f || (old > 0.001f && vx*manual_vx + vy*manual_vy < 0.7071f*old*goal)) {
+        float dot = vx*manual_vx + vy*manual_vy;
+        bool sharp = old > 0.001f && dot < 0.7071f*old*goal;
+        if (sharp && goal >= 0.001f && input->agility && dot > -0.7071f*old*goal) {
+            /* 新方向に力を出せる輪が増えるほど、制動中から次の加速を重ねる。 */
+            float support = 0;
+            for (unsigned i = 0; i < WHEEL_COUNT; ++i) {
+                float projection = (vx*headings[i].x + vy*headings[i].y)/goal;
+                support += 0.25f*projection*projection;
+            }
+            float overlap = (input->agility/255.0f)*support;
+            if (overlap > 0.001f) {
+                float next = fminf(goal, fmaxf(0, dot/goal) + overlap*old);
+                vx *= next/goal;
+                vy *= next/goal;
+                sharp = false;
+            }
+        }
+        if (goal < 0.001f || sharp) {
             vx = vy = 0;
             braking = true;
             if (goal < 0.001f) {
@@ -1199,6 +1220,7 @@ static void process_manual(uint32_t now, const upper_input_t *input, const yaw_g
         if (!manual_armed) { return; }
         if (!motion_ready(MOTOR_DEBUG_DRIVE, now, true)) { manual_reason = "MOVING"; manual_armed = false; return; }
         begin_motion(MOTOR_DEBUG_DRIVE, USER_SWITCH_NONE, now);
+        polar_active = input->pad_polar;
         agile_active = agile;
         manual_active = true;
         manual_reason = "NONE";
