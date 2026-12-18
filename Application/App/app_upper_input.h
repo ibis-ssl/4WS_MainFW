@@ -17,7 +17,7 @@ typedef struct {
     upper_source_t source;
     upper_link_t cm4, rtt;
     uint8_t mode, drive, steer, kick, dribble;
-    uint8_t agility, yaw_priority, strategy, lead_ms;
+    uint8_t agility, yaw_priority, strategy, lead_ms, unwind;
     uint16_t reverse_mm_s;
     bool stop, vision, steer_init, pad_polar;
     int32_t manual_omega_limit_mrad_s;

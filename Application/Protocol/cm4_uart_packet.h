@@ -4,7 +4,7 @@
 #include <stdbool.h>
 #include <stdint.h>
 
-enum { CM4_UART_COMMAND_BODY_SIZE = 64, CM4_UART_COMMAND_SIZE = 72, CM4_UART_FEEDBACK_SIZE = 128, CM4_UART_STATUS_SIZE = 8, CM4_UART_DIAG_SIZE = 48 };
+enum { CM4_UART_COMMAND_BODY_SIZE = 64, CM4_UART_COMMAND_SIZE = 72, CM4_UART_FEEDBACK_SIZE = 128, CM4_UART_STATUS_SIZE = 8, CM4_UART_DIAG_SIZE = 48, CM4_UART_RANGE_SIZE = 24 };
 
 typedef struct {
     uint8_t data[CM4_UART_COMMAND_SIZE];
@@ -29,6 +29,7 @@ void cm4_uart_encode_feedback(uint8_t out[CM4_UART_FEEDBACK_SIZE], const cm4_uar
 
 void cm4_uart_encode_status(uint8_t out[CM4_UART_STATUS_SIZE], uint8_t cycle, uint8_t state, uint8_t echo);
 
+void cm4_uart_finish_range(uint8_t *out, uint8_t cycle, uint8_t echo);
 void cm4_uart_finish_diag(uint8_t out[CM4_UART_DIAG_SIZE], uint8_t cycle, uint8_t echo);
 
 #endif

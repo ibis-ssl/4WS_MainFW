@@ -167,7 +167,7 @@ HAL_StatusTypeDef HAL_UART_Receive_DMA(UART_HandleTypeDef *h, uint8_t *data, uin
 HAL_StatusTypeDef HAL_UART_Transmit_DMA(UART_HandleTypeDef *h, uint8_t *data, uint16_t length)
 {
     if (h == &hlpuart1) {
-        assert(length == CM4_UART_FEEDBACK_SIZE + CM4_UART_STATUS_SIZE + CM4_UART_DIAG_SIZE && h->hdmatx->Init.Mode == DMA_NORMAL);
+        assert(length == CM4_UART_FEEDBACK_SIZE + CM4_UART_STATUS_SIZE + CM4_UART_DIAG_SIZE + CM4_UART_RANGE_SIZE && h->hdmatx->Init.Mode == DMA_NORMAL);
         cm4_tx = data;
         cm4_tx_count++;
         return HAL_OK;
@@ -1383,6 +1383,9 @@ static void test_rtt_manual_slow_feedback(void)
     HAL_UART_TxCpltCallback(&hlpuart1);
     motor_ticks(10,4095,true,3);
     assert(!app_motor_debug_snapshot(mock_tick).axes[2].cal_fresh);
+    assert(cm4_tx[185]==0xee && cm4_tx[188]==cm4_tx[4] && cm4_tx[189]==cm4_tx[3]);
+    assert(cm4_tx[190]==15 && (int16_t)(cm4_tx[192]+256*cm4_tx[193])==-174);
+    assert(cm4_tx[194]+256*cm4_tx[195]==174);
     assert(cm4_tx[137]==0xed && cm4_tx[140]==cm4_tx[4]);
     assert((cm4_tx[170] + 256*cm4_tx[171]) >= 2500);
     assert(cm4_tx[104]==0x7f && cm4_tx[105]==0xff && cm4_tx[106]==0x7f && cm4_tx[107]==0xff);
@@ -1483,6 +1486,7 @@ static void test_corner(unsigned agility, bool turning)
 /* 横力の相殺、同方向30度の部分加速、60度の抑止を確認する。 */
 static void test_allocation(char scenario)
 {
+    wide_range = scenario=='u' || scenario=='c';
     assert(app_init());
     mock_gpio_low = 0;
     manual_warmup();
@@ -1495,12 +1499,29 @@ static void test_allocation(char scenario)
     assert(app_upper_input_accept(UPPER_CM4,data,64,mock_tick));
     motor_ticks(8,4095,true,3);
     data[22]=32; data[1]++;
+    if (scenario=='u') {
+        data[40]=1; data[44]=1;
+        assert(!app_upper_input_accept(UPPER_CM4,data,64,mock_tick));
+        data[24]=127; data[25]=255;
+        data[33]=55;
+        for (int i=0; i<4; ++i) { mock_angle[i]=6283; }
+    }
+    if (scenario=='c') {
+        memset(mock_angle,0,sizeof mock_angle);
+        data[12]=0xa7; data[13]=0x0f;
+    }
     assert(app_upper_input_accept(UPPER_CM4,data,64,mock_tick));
     motor_ticks(25,4095,true,3);
     assert(app_motor_j13_state()==J13_ACTIVE);
     motor_debug_status_t state=app_motor_debug_snapshot(mock_tick);
     for (int i=0; i<4; i++) {
-        if (scenario=='a') {
+        if (scenario=='u') {
+            assert(state.axes[i].steer_target_mrad==(i==0?-200:0));
+            assert(state.axes[i].drive_command_ma==0 && state.axes[i].drive_ff_ma==0);
+        } else if (scenario=='c') {
+            assert(state.axes[i].drive_command_ma>state.axes[i].drive_ff_ma);
+            assert(state.axes[i].drive_command_ma<=10000);
+        } else if (scenario=='a') {
             assert(state.axes[i].drive_target_rpm > 100 && state.axes[i].drive_ff_ma > 0);
         } else if (scenario=='s') {
             assert(state.axes[i].drive_target_rpm>0 && state.axes[i].drive_target_rpm<200);
@@ -1972,6 +1993,7 @@ static void test_cm4_uart(void)
     assert(input.source == UPPER_CM4 && input.stop);
     assert(cm4_tx_count == 1 && cm4_tx[0] == 0xab && cm4_tx[1] == 0xeb);
     assert(cm4_tx[3] == 42 && cm4_tx[4] == 1);
+    assert(cm4_tx[190]==0 && cm4_tx[192]==0 && cm4_tx[193]==128);
     assert(cm4_tx[100] == 0xff && cm4_tx[101] == 0xff);
     float position;
     memcpy(&position, cm4_tx + 13, sizeof(position));

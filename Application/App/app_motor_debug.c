@@ -714,6 +714,13 @@ static bool agile_targets(const upper_input_t *in, const manual_vec_t h[4], cons
                           float vx, float vy, float goal_x, float goal_y, bool braking)
 {
     float load[4], lo[4], hi[4], arm[4], f[4] = {0};
+    /* 巻き戻しは速度ゼロ指令の静止時だけ。旋回補正や減速を優先する。 */
+    bool unwind = in->unwind && in->strategy == 1 && in->speed_mm_s == 0 &&
+        hypotf(manual_vx, manual_vy) < 0.01f && fabsf(manual_omega) < 0.05f &&
+        fabsf(manual_omega + alpha*dt) < 0.05f;
+    for (unsigned i = 0; i < 4; ++i) {
+        if (fabsf((float)wheels[i].feedback.rpm) > 175) { unwind = false; }
+    }
     float g = in->agility / 255.0f, yaw = 1.0f + in->yaw_priority / 255.0f;
     float omega = manual_omega + alpha * dt;
     float speed = hypotf(vx, vy);
@@ -724,10 +731,10 @@ static bool agile_targets(const upper_input_t *in, const manual_vec_t h[4], cons
         steering_t *board = &steering[i/2];
         steer_range_t *range = &board->range[i%2];
         float actual = board->axes[i%2].angle_mrad;
-        float anchor = in->strategy == 1 ? in->steer_mrad[i] : actual;
+        float anchor = in->strategy == 1 && !in->unwind ? in->steer_mrad[i] : actual;
         manual_vec_t v = manual_wheel_velocity(vx, vy, omega * (1.0f - skid), i);
         float target = range->target_mrad;
-        if (in->strategy >= 2) {
+        if (unwind || in->strategy >= 2) {
             target = in->steer_mrad[i];
             if (target < range->lower_mrad || target > range->upper_mrad) { return false; }
         } else if (hypotf(v.x, v.y) > 0.0001f) {
@@ -755,8 +762,10 @@ static bool agile_targets(const upper_input_t *in, const manual_vec_t h[4], cons
         float neg = manual_wheel_force_per_amp(rpm > 0);
         hi[i] = fminf(friction, pos * (rpm < 0 ? manual_current_limit : motor[i]));
         lo[i] = -fminf(friction, neg * (rpm > 0 ? manual_current_limit : motor[i]));
-        wheels[i].amp_hi = hi[i]/pos;
-        wheels[i].amp_lo = lo[i]/neg;
+        /* 荷重による配分上限に速度補正用の余裕を加える。駆動時の電圧上限は維持する。 */
+        const float correction = 2.0f;
+        wheels[i].amp_hi = fminf(rpm < 0 ? manual_current_limit : motor[i], hi[i]/pos + correction);
+        wheels[i].amp_lo = fmaxf(-(rpm > 0 ? manual_current_limit : motor[i]), lo[i]/neg - correction);
     }
     /* 固定回数の射影勾配法。軽荷重ほど電流のペナルティを増す。 */
     float tx = manual_mass_kg*ax, ty = manual_mass_kg*ay, tz = 0.0081f*alpha/0.05f;
@@ -785,12 +794,12 @@ static bool agile_targets(const upper_input_t *in, const manual_vec_t h[4], cons
     float angular = fminf(1, fmaxf(0, 1 + tz*ez/(tz*tz+0.0001f)));
     /* 減速は実舵の整列を待たない。旋回補正の積分も並進の許可率から分離する。 */
     if (braking) { linear = gate = 1; }
-    if (in->strategy == 2) { gate = linear = angular = 0; }
+    if (unwind || in->strategy == 2) { gate = linear = angular = 0; }
     /* 新しい進行軸に直交する旧速度は、加速保留中も減らす。
      * 要求加速度の直交成分のうち、残速を打ち消す向きだけを戻す。 */
     float ux = ax*linear, uy = ay*linear;
     float goal_speed = hypotf(goal_x,goal_y);
-    if (!braking && goal_speed > 0.001f && in->strategy != 2) {
+    if (!unwind && !braking && goal_speed > 0.001f && in->strategy != 2) {
         float nx = -goal_y/goal_speed, ny = goal_x/goal_speed;
         float cross = nx*manual_vx + ny*manual_vy;
         float decel = (nx*ax + ny*ay)*(1-linear);
@@ -816,7 +825,7 @@ static bool agile_targets(const upper_input_t *in, const manual_vec_t h[4], cons
             fabsf((float)w->feedback.rpm) > in->reverse_mm_s*0.001f*rpm_per_mps) {
             w->manual_rpm = w->manual_ff = w->integral = 0;
         }
-        if (in->strategy == 2) {
+        if (unwind || in->strategy == 2) {
             w->manual_rpm = w->manual_ff = w->amp_hi = w->amp_lo = w->integral = 0;
         }
     }

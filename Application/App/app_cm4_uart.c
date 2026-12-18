@@ -117,10 +117,20 @@ void app_cm4_uart_feedback(uint32_t now, bool maintenance)
             feedback.steer_c[i] = (uint8_t)fminf(255.0f, temperature.decic[i] / 10.0f);
         }
     }
-    uint8_t frame[CM4_UART_FEEDBACK_SIZE + CM4_UART_STATUS_SIZE + CM4_UART_DIAG_SIZE];
+    uint8_t frame[CM4_UART_FEEDBACK_SIZE + CM4_UART_STATUS_SIZE + CM4_UART_DIAG_SIZE + CM4_UART_RANGE_SIZE];
     uint8_t next_sequence = (uint8_t)(tx_sequence + 1U);
     cm4_uart_encode_feedback(frame, &feedback, check_counter, next_sequence);
     cm4_uart_encode_status(frame + CM4_UART_FEEDBACK_SIZE, next_sequence, (uint8_t)app_motor_j13_state(), check_counter);
     control_diag(frame + CM4_UART_FEEDBACK_SIZE + CM4_UART_STATUS_SIZE, &motor, next_sequence);
+    uint8_t *bounds = frame + sizeof(frame) - CM4_UART_RANGE_SIZE;
+    bounds[6] = bounds[7] = 0;
+    for (unsigned i = 0; i < 4; ++i) {
+        const motor_debug_axis_status_t *axis = &motor.axes[i];
+        bool valid = axis->steer_target_valid && feedback.steer_mrad[i] != INT16_MIN;
+        if (valid) { bounds[6] |= 1U << i; }
+        diag_word(bounds+8+4*i, valid ? axis->steer_lower_mrad : INT16_MIN);
+        diag_word(bounds+10+4*i, valid ? axis->steer_upper_mrad : INT16_MIN);
+    }
+    cm4_uart_finish_range(bounds, next_sequence, check_counter);
     if (board_cm4_uart_write(frame, sizeof(frame))) { tx_sequence = next_sequence; }
 }

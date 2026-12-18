@@ -99,6 +99,16 @@ void cm4_uart_encode_status(uint8_t out[CM4_UART_STATUS_SIZE], uint8_t cycle, ui
 }
 
 /* 直前の帰還と照合できる独立した診断フレーム。 */
+void cm4_uart_finish_range(uint8_t *out, uint8_t cycle, uint8_t echo)
+{
+    out[0] = 0xab;
+    out[1] = 0xee;
+    out[3] = 1;
+    out[4] = cycle;
+    out[5] = echo;
+    out[2] = frame_crc(out, CM4_UART_RANGE_SIZE);
+}
+
 void cm4_uart_finish_diag(uint8_t out[CM4_UART_DIAG_SIZE], uint8_t cycle, uint8_t echo)
 {
     out[0] = 0xab;

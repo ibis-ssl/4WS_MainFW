@@ -61,6 +61,7 @@ static bool rtt_speed_allowed(const uint8_t *data)
 static bool accept_polar(input_t *input, const uint8_t *data, uint32_t now)
 {
     if (data[23] == 5U) {
+        if (data[44] && (data[44] != 1 || data[40] != 1 || be16(data+24) != 32767 || (data[22]&8U))) { return false; }
         if (be16(data + 28) != 0x4131U || data[40] > 3U || data[43] > 80U || be16(data + 41) > 500U) { return false; }
         for (unsigned i = 32; i < 40; i += 2) {
             if (be16(data+i) == 65535U) { return false; }
@@ -183,6 +184,7 @@ upper_input_t app_upper_input_read(uint32_t now)
                 out.yaw_priority = data[31];
                 out.strategy = data[40];
                 out.lead_ms = data[43];
+                out.unwind = data[44];
                 out.reverse_mm_s = be16(data + 41);
                 for (unsigned i = 0; i < 4; ++i) {
                     out.steer_mrad[i] = (int32_t)be16(data + 32 + 2*i) - 32767;
