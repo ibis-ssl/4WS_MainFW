@@ -2204,15 +2204,18 @@ static int plant_loop(int argc, char **argv)
         if (*next==' ') {
             ++next;
             if (strspn(next,"0123456789abcdefABCDEF") != 128) { return 2; }
-            uint8_t data[64];
+            uint8_t data[CM4_UART_COMMAND_SIZE] = {0};
             for (unsigned i=0; i<64; ++i) {
                 char pair[3] = {next[2*i],next[2*i+1],0};
                 data[i] = (uint8_t)strtol(pair,NULL,16);
             }
             if (!armed && !(data[22]&8)) { return 2; }
-            if (!app_upper_input_accept(UPPER_CM4,data,64,mock_tick)) { return 3; }
+            cm4_checksum(data);
+            cm4_inject(data,sizeof data);
         } else if (!armed || (*next!='\n' && *next!='\r')) { return 2; }
         can_sent_count[0] = can_sent_count[1] = 0;
+        unsigned tx_before = cm4_tx_count;
+        HAL_UART_TxCpltCallback(&hlpuart1);
         motor_ticks(armed ? 2 : 20,4095,true,3);
         if (armed && app_motor_j13_state()!=J13_ACTIVE) {
             fprintf(stderr,"J13 state=%d reason=%s\n",app_motor_j13_state(),app_motor_manual_status());
@@ -2223,6 +2226,12 @@ static int plant_loop(int argc, char **argv)
         printf("%.6f %.6f",s.vx,s.vy);
         for (unsigned i=0; i<4; ++i) {
             printf(" %d %d %d",s.axes[i].steer_target_mrad,s.axes[i].drive_command_ma,s.axes[i].drive_target_rpm);
+        }
+        if (cm4_tx_count!=tx_before) {
+            /* Mainの帰還と軸範囲を、診断を含む実際の送信順に渡す。 */
+            putchar('|');
+            for (unsigned i=0; i<CM4_UART_FEEDBACK_SIZE+CM4_UART_STATUS_SIZE+
+                    CM4_UART_DIAG_SIZE+CM4_UART_RANGE_SIZE; ++i) { printf("%02x",cm4_tx[i]); }
         }
         puts("");
         fflush(stdout);
