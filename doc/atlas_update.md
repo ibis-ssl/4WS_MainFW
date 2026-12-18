@@ -1,0 +1,34 @@
+# Radxa ZEROからのFW更新
+
+J13の配線は[上位UART](cm4_uart.md)、フレームと停止条件は[AtlasのJ13更新仕様](../specs/common/atlas_firmware_update.md)を参照する。Radxaで実行するツールはOrion_CM4の `cm4/firmware/atlas_updater.py`。通常のブリッジを停止し、1台ずつ更新する。
+
+## Mainの初回導入
+
+STM32G474の512 KiB、DBANK=1が対象。全輪を浮かせて固定し、走行、充電、キックとRTTの操作を終了する。電源を安定させ、MainのUID、全輪の停止と指令電流0を確認する。既存Flashを退避する。デバイスを取り違えないように[ST-Linkの確認](stlink_recovery.md)を参照する。
+
+```powershell
+pwsh -File Script/build_atlas.ps1
+$sn = Read-Host 'MainのST-Link番号'
+STM32_Programmer_CLI -c port=SWD sn=$sn freq=1000 mode=HOTPLUG -r32 0x40022020 4 -u 0x08000000 0x80000 build/backup-before-install.bin
+```
+
+オプションレジスタのbit 22と退避の成功を確認する。以下は初回導入または復旧に限る。両スロットと起動記録が置き換えられる。
+
+```powershell
+STM32_Programmer_CLI -c port=SWD sn=$sn freq=1000 -w build/atlas-factory.bin 0x08000000 -v -rst
+```
+
+書込み照合後にRadxaから `info` でMainの状態4、スロット0、周辺起動1を確認する。通常のDebug／Release ELFと `Script/flash.ps1` はFlash先頭を使うため、A/B導入済みの機体には使わない。各スロットのデバッグ用ELFは `build/slot0/4WS_MainFW.elf` と `build/slot1/4WS_MainFW.elf`。起動済みのスロットに対応するシンボルを読み込む。
+
+## 配置と運用
+
+| 領域 | 先頭 | 内容 |
+|---|---|---|
+| ブート | 0x08000000 | 32 KiB。G474_Orion_main の OFW1 を J13 の PC0/PC1、AF8、1 Mbps に対応させた構成 |
+| A | 0x08008000 | 224 KiB、`build/slot0/app.bin` |
+| B | 0x08040000 | 224 KiB、`build/slot1/app.bin` |
+| 管理 | 0x08078000 | A、B、起動制御の順で各2 KiB |
+
+次回からは両方のapp.binをRadxaに渡す。ブートと初回導入用BINは送らない。ステアと電源には各基板のアプリBINを使う。[ステア更新](steer_fw_update.md)と[電源更新](power_bringup.md)のCAN処理をRTTと共有する。同時に操作しない。
+
+仮起動のままなら、状態とイメージを確認して同じアプリの確定を再試行する。周辺起動失敗時は出力を止めたまま原因を取り除く。Mainの更新中断時は30秒以上待ち、有効なスロットで起動したことを確認する。どちらでも起動できない場合はST-Linkで復旧する。CAN基板の更新中にMainをリセットしない。

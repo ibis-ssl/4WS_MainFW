@@ -158,7 +158,7 @@ Get-FileHash ./build/Release/4WS_MainFW.elf -Algorithm SHA256
 | ST-Link接続・書き込み引数・照合 | [flash.ps1](../Script/flash.ps1)と[build_and_flash.ps1](../Script/build_and_flash.ps1)の引数と`-DryRun`出力。実機確認では対象と照合・リセット結果 |
 | 診断RAMの型、シンボル、サイズ | [診断RAM読取り](../Tool/diagnostics/read_monitor.py)、[OLED計測読取り](../Tool/diagnostics/read_oled_timing.py)で、書き込み済みELFとの組合せ |
 
-ステア基板のブートローダー、設定保持更新、CAN書き込みはステア側の手順を参照します。Mainの現行経路は上記のST-Linkによる単一ELF書き込みです。
+ステア基板のブートローダー、設定保持更新、CAN書き込みはステア側の手順を参照します。Mainの単一ELFは直接書き込み専用です。[A/B構成](atlas_update.md)の機体に書くとブートが上書きされます。
 
 ## VS Code
 

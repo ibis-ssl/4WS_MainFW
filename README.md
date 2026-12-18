@@ -49,6 +49,8 @@ powershell -NoProfile -ExecutionPolicy Bypass -File ./Script/build.ps1 -Configur
 
 ## 文書
 
+Mainと周辺基板をRadxa経由で更新する場合は、[A/B構成の初回導入](doc/atlas_update.md)を参照してください。
+
 ステア温度の読取りとステアFW更新はPCからMainのRTTで操作できます。更新のデータ・状態管理は将来のCM4接続からも呼び出せるAPIに分離しています。 [温度とステアFW更新](doc/steer_fw_update.md)
 
 [文書案内](doc/README.md)から現行仕様と作業手順を参照できます。現在の未確認事項は[実装・検証計画](doc/implementation_plan.md)にまとめています。

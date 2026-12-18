@@ -1,5 +1,8 @@
 /* J13の受信指令を上位入力へ渡し、取得済みの基板状態を共通feedbackへ格納する。 */
 #include "App/app_cm4_uart.h"
+#ifdef ATLAS_SLOT
+#include "App/app_atlas_update.h"
+#endif
 #include "App/app_yaw.h"
 #include "App/app_motor_debug.h"
 #include "App/app_power_features.h"
@@ -34,11 +37,17 @@ void app_cm4_uart_receive(uint32_t now)
             app_upper_input_accept(UPPER_CM4, rx.data, CM4_UART_COMMAND_BODY_SIZE, now)) {
             check_counter = rx.data[1];
         }
+#ifdef ATLAS_SLOT
+        if (rx.maintenance) app_atlas_request(rx.data, now);
+#endif
     }
 }
 
 void app_cm4_uart_feedback(uint32_t now, bool maintenance)
 {
+#ifdef ATLAS_SLOT
+    if (app_atlas_reply()) return;
+#endif
     uint32_t elapsed = now - feedback_at;
     if (elapsed < FEEDBACK_PERIOD_MS) { return; }
     feedback_at += elapsed - elapsed % FEEDBACK_PERIOD_MS;

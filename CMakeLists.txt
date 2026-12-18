@@ -118,3 +118,18 @@ add_custom_command(TARGET ${CMAKE_PROJECT_NAME} POST_BUILD
     COMMENT "Generating ${CMAKE_PROJECT_NAME}.bin and .hex"
     VERBATIM
 )
+
+# 直接書込み構成と分けて、J13更新用のスロット別アプリを生成する。
+if(DEFINED ATLAS_SLOT)
+    if(ATLAS_SLOT STREQUAL "0")
+        set(slot_base 0x08008000)
+    elseif(ATLAS_SLOT STREQUAL "1")
+        set(slot_base 0x08040000)
+    else()
+        message(FATAL_ERROR "ATLAS_SLOT must be 0 or 1")
+    endif()
+    target_compile_definitions(${CMAKE_PROJECT_NAME} PRIVATE ATLAS_SLOT=${ATLAS_SLOT})
+    target_include_directories(${CMAKE_PROJECT_NAME} PRIVATE Bootloader/Inc)
+    target_sources(${CMAKE_PROJECT_NAME} PRIVATE Application/App/app_atlas_update.c Bootloader/Src/boot_crc32c.c)
+    target_link_options(${CMAKE_PROJECT_NAME} PRIVATE -Wl,--defsym=atlas_base=${slot_base})
+endif()

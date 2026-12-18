@@ -5,6 +5,7 @@
 
 bool cm4_uart_rx_byte(cm4_uart_rx_t *rx, uint8_t byte)
 {
+    rx->maintenance = false;
     if (rx->used == 0U && byte != 0xfeU) { return false; }
     rx->data[rx->used++] = byte;
     if (rx->used < CM4_UART_COMMAND_SIZE) { return false; }
@@ -13,7 +14,7 @@ bool cm4_uart_rx_byte(cm4_uart_rx_t *rx, uint8_t byte)
     for (unsigned int i = 0; i < CM4_UART_COMMAND_SIZE - 1U; ++i) { sum += rx->data[i]; }
     if (sum == byte) {
         rx->used = 0;
-        /* 保守要求の外枠は指令と共通。暫定UARTでは通常指令だけを公開する。 */
+        rx->maintenance = memcmp(rx->data + 1, "FWUP", 4) == 0;
         return memcmp(rx->data + 1, "FWVR", 4) != 0 && memcmp(rx->data + 1, "FWUP", 4) != 0;
     }
 

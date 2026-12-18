@@ -9,6 +9,7 @@ enum { CM4_UART_COMMAND_BODY_SIZE = 64, CM4_UART_COMMAND_SIZE = 72, CM4_UART_FEE
 typedef struct {
     uint8_t data[CM4_UART_COMMAND_SIZE];
     uint8_t used;
+    bool maintenance;
 } cm4_uart_rx_t;
 
 typedef struct {

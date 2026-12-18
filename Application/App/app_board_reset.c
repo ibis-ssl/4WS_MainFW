@@ -121,6 +121,8 @@ static void reset_steering(board_can_bus_t bus, uint32_t now)
 {
     board_reset_t *board = &boards[bus];
     uint32_t elapsed = now - board->request_at;
+    /* CAN2の初回照会を給電開始時の保護値送信と分ける。リセットの再送はしない。 */
+    if (bus == BOARD_CAN_2 && now - power_at < POWER_SETTLE_MS + 13U) { return; }
     switch (board->phase) {
     case FIND_BOARD:
         send_request(bus, now, ATLAS_BOARD, BOARD_ID_FIELD, WAIT_ID);

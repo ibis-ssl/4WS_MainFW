@@ -1,5 +1,7 @@
 # 検証記録
 
+- 2026-12-18 [RadxaからのMain・ステア・電源更新と起動確認](2026-12/atlas_update.md)
+
 - 2026-12-18 [ST-Linkの復旧手順](../stlink_recovery.md)を確認した。MainのSTLINK-V3MINIE（`004500293033510735393935`、V3J17M11）でUSB通信エラー後にUSBを抜き差しし、RTTの応答が復帰した。STM32CubeProgrammer 2.22.0のHot PlugでMainのUID `0045004D 4B305018 20383859` を読み取った。指定1000 kHzでは表示1000 kHz、指定400 kHzでは表示200 kHzで同じUIDだった。USB再起動は `-WhatIf` で複合デバイス1台への限定を確認した。管理者権限での再起動は今回未実施。[過去の再起動試験](2026-12/cm4_uart_swap_20261210.md#st-link復帰後の確認)では復帰後も通信が不安定だった。
 
 - 2026-12-18 [操舵ページ](../design/local_modes_oled.md)の温度表示を追加した。Debug／Releaseのビルドと `python Script/test_drivers.py` に合格した。未校正、負温、0℃、無効値、未受信、期限切れをホストで確認した。方位補正を含むRelease（ELF SHA-256 `A4CD120039ADAECE2DB6602F20E7B081A9A049CCFCFCB84039165E9769E2D510`）をMainに書き込み、照合した。初回の起動確認は失敗し、再起動後は `boot=1 esc=F cal=0` だった。SW7=0でRTTから中央、右5回を入力し、OLEDの描画バッファで `06/18 STEER MRAD` の下2行にG0から順に29.9、30.2、31.0、30.0℃が表示され、RTTの温度と一致した。OLED転送エラーは0件。パネルの目視確認はしていない。電源電圧は未受信で、校正・駆動は実施していない。

@@ -56,7 +56,7 @@ ENTRY(Reset_Handler)
 MEMORY
 {
 RAM (xrw)      : ORIGIN = 0x20000000, LENGTH = 128K
-FLASH (rx)      : ORIGIN = 0x8000000, LENGTH = 512K
+FLASH (rx)      : ORIGIN = DEFINED(atlas_base) ? atlas_base : 0x8000000, LENGTH = DEFINED(atlas_base) ? 224K : 512K
 }
 
 /* Highest address of the user mode stack */
@@ -76,6 +76,8 @@ SECTIONS
     KEEP(*(.isr_vector)) /* Startup code */
     . = ALIGN(4);
   } >FLASH
+
+  .atlas_tag ORIGIN(FLASH) + (DEFINED(atlas_base) ? 0x400 : SIZEOF(.isr_vector)) : { KEEP(*(.atlas_tag)) } >FLASH
 
   /* The program code and other data goes into FLASH */
   .text :
