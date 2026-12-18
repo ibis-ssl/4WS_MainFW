@@ -755,10 +755,67 @@ static float arc_steer(unsigned i, float from, float to, float g, float speed, f
     return from+step;
 }
 
+static manual_vec_t limited_acceleration(float ax, float ay, float accel_limit, float dt)
+{
+    float norm = hypotf(ax, ay);
+    float along = ax * manual_vx + ay * manual_vy;
+    if (norm > accel_limit && along < 0.0f) {
+        float speed = hypotf(manual_vx, manual_vy);
+        float lateral = (ay * manual_vx - ax * manual_vy) / speed;
+        /* 進行方向と逆向きの成分だけ拡張する。周期途中で反転する場合は停止までの時間に応じて拡張を縮める。 */
+        float brake_limit = fminf(manual_brake_ratio * accel_limit,
+            accel_limit + (1.0f - 1.0f / manual_brake_ratio) * speed / dt);
+        norm = hypotf(along / speed * (accel_limit / brake_limit), lateral);
+    }
+    if (norm > accel_limit) { ax *= accel_limit / norm; ay *= accel_limit / norm; }
+    return (manual_vec_t){ax, ay};
+}
+
+/* Mode 3とA1の高機動側で、制限後の輪速度から操舵候補と駆動回転数を求める。 */
+static bool reference_wheel(steer_range_t *range, manual_vec_t ref, float actual, float previous,
+                            float response, float *rpm, float *alignment)
+{
+    float speed = hypotf(ref.x, ref.y);
+    *rpm = *alignment = 0;
+    if (speed < 0.001f) {
+        range->target_mrad = previous + (1-response)*(range->target_mrad-previous);
+        return true;
+    }
+    /* 候補選択と範囲検査は、ステア基板から取得したCAN角度系で行う。 */
+    float angle = -1000.0f * atan2f(ref.y, ref.x);
+    /* 逆転で等価な軸を同一視し、180度離れた候補の中間を指令しない。 */
+    if (response < 1) {
+        angle += (1-response)*remainderf(range->target_mrad-angle, 3141.592654f);
+    }
+    float best = INFINITY, selected = range->target_mrad;
+    float sign = 1.0f;
+    /* 180度刻みの候補を実舵角と比較する。奇数回の反転では駆動も反転する。 */
+    int first = (int)ceilf((range->lower_mrad - angle) / 3141.592654f);
+    int last = (int)floorf((range->upper_mrad - angle) / 3141.592654f);
+    for (int turn = first; turn <= last; ++turn) {
+        float candidate = angle + turn * 3141.592654f;
+        float cost = fabsf(candidate - actual * 1000.0f);
+        if (fabsf(candidate - previous) > 87.2665f) { cost += 87.2665f; }
+        if (response < 1) {
+            cost = response*cost + (1-response)*fabsf(candidate-range->target_mrad);
+        }
+        if (cost >= best) { continue; }
+        best = cost;
+        selected = candidate;
+        sign = turn % 2 == 0 ? 1.0f : -1.0f;
+    }
+    if (!isfinite(best)) { return false; }
+    range->target_mrad = limit_target(selected, range);
+    *alignment = fmaxf(0.0f, cosf(range->target_mrad * 0.001f - actual));
+    *rpm = sign * speed * rpm_per_mps * (*alignment);
+    return true;
+}
+
 static bool agile_targets(const upper_input_t *in, const manual_vec_t h[4], const float motor[4],
                           float ax, float ay, float alpha, float rx, float ry, float dt, float limit,
-                          float vx, float vy, float goal_x, float goal_y, bool braking, float curve)
+                          float vx, float vy, float goal_x, float goal_y, bool braking, float curve, float response)
 {
+    float previous[4];
     float load[4], lo[4], hi[4], arm[4], f[4] = {0};
     /* 巻き戻しは速度ゼロ指令の静止時だけ。旋回補正や減速を優先する。 */
     bool unwind = in->unwind && in->strategy == 1 && in->speed_mm_s == 0 &&
@@ -767,6 +824,7 @@ static bool agile_targets(const upper_input_t *in, const manual_vec_t h[4], cons
     for (unsigned i = 0; i < 4; ++i) {
         if (fabsf((float)wheels[i].feedback.rpm) > 175) { unwind = false; }
     }
+    if (unwind) { response = 0; }
     float g = in->agility / 255.0f, yaw = 1.0f + in->yaw_priority / 255.0f;
     float omega = manual_omega + alpha * dt;
     float speed = hypotf(vx, vy);
@@ -780,10 +838,11 @@ static bool agile_targets(const upper_input_t *in, const manual_vec_t h[4], cons
         float anchor = in->strategy == 1 && !in->unwind ? in->steer_mrad[i] : actual;
         manual_vec_t v = manual_wheel_velocity(vx, vy, omega * (1.0f - skid), i);
         float target = range->target_mrad;
+        previous[i] = target;
         if (unwind || in->strategy >= 2) {
             target = in->steer_mrad[i];
             if (target < range->lower_mrad || target > range->upper_mrad) { return false; }
-        } else if (hypotf(v.x, v.y) > 0.0001f) {
+        } else if (response < 1 && hypotf(v.x, v.y) > 0.0001f) {
             float base = -1000.0f * atan2f(v.y, v.x);
             float best = INFINITY;
             int first = (int)ceilf((range->lower_mrad-base)/3141.59265f);
@@ -798,7 +857,7 @@ static bool agile_targets(const upper_input_t *in, const manual_vec_t h[4], cons
             float turn_speed = fabsf(omega)*0.05f;
             target += (actual-target) * skid * turn_speed / (turn_speed + speed + 0.00001f);
         }
-        if (in->strategy == 1 && !unwind && in->speed_mm_s>0) {
+        if (response < 1 && in->strategy == 1 && !unwind && in->speed_mm_s>0) {
             target = arc_steer(i,range->target_mrad,target,g,hypotf(manual_vx,manual_vy),dt);
         } else { arc.steer_rate[i] = 0; }
         range->target_mrad = limit_target(target, range);
@@ -856,6 +915,9 @@ static bool agile_targets(const upper_input_t *in, const manual_vec_t h[4], cons
     float angular = fminf(1, fmaxf(0, 1 + tz*ez/(tz*tz+0.0001f)));
     /* 減速は実舵の整列を待たない。旋回補正の積分も並進の許可率から分離する。 */
     if (braking) { linear = gate = 1; }
+    /* 実舵での力配分はFFに残し、高機動側では参照速度の積分を待たせない。 */
+    linear += response*(1-linear);
+    angular += response*(1-angular);
     if (unwind || in->strategy == 2) { gate = linear = angular = 0; }
     /* 新しい進行軸に直交する旧速度は、加速保留中も減らす。
      * 要求加速度の直交成分のうち、残速を打ち消す向きだけを戻す。 */
@@ -881,6 +943,17 @@ static bool agile_targets(const upper_input_t *in, const manual_vec_t h[4], cons
         wheel_t *w = &wheels[i];
         manual_vec_t v = manual_wheel_velocity(manual_vx, manual_vy, manual_omega, i);
         w->manual_rpm = (v.x*h[i].x + v.y*h[i].y) * rpm_per_mps;
+        if (response > 0) {
+            float rpm, alignment;
+            steer_range_t *range = &steering[i/2].range[i%2];
+            float actual = steering[i/2].axes[i%2].angle_mrad * 0.001f;
+            if (!reference_wheel(range, v, actual, previous[i], response, &rpm, &alignment)) { return false; }
+            /* 補間した操舵軸に合わせて逆向きの駆動力を出さない。 */
+            if (response < 1) {
+                rpm = rpm*w->manual_rpm > 0 ? copysignf(fminf(fabsf(rpm),fabsf(w->manual_rpm)),rpm) : 0;
+            }
+            w->manual_rpm = response*rpm + (1-response)*w->manual_rpm;
+        }
         w->manual_ff = gate*f[i]/manual_wheel_force_per_amp(w->feedback.rpm*f[i] < 0);
         if (w->manual_rpm*w->feedback.rpm < 0 &&
             fabsf((float)w->feedback.rpm) > in->reverse_mm_s*0.001f*rpm_per_mps) {
@@ -933,11 +1006,15 @@ static bool manual_targets(const upper_input_t *input, float dt, float battery_v
     manual_vx *= ref_scale; manual_vy *= ref_scale; manual_omega *= ref_scale;
     float rotation_x = -measured_omega * manual_vy, rotation_y = measured_omega * manual_vx;
     float steer_x = vx, steer_y = vy;
-    bool braking = false;
-    if (agile_active) {
+    const float requested_x = vx, requested_y = vy;
+    /* 自動操舵だけ、機動性0.6～1でMode 3の応答へ滑らかに移る。 */
+    float r = agile_active && input->strategy <= 1 ? fmaxf(0, (input->agility-153)/102.0f) : 0;
+    float response = r*r*(3-2*r);
+    bool braking = agile_active && hypotf(vx,vy) < 0.001f;
+    if (agile_active) { arc_observe(input,dt); }
+    if (agile_active && response < 1) {
         float old = hypotf(manual_vx, manual_vy);
         float goal = hypotf(vx,vy);
-        arc_observe(input,dt);
         if (goal>=0.001f && input->strategy==1) {
             float g = input->agility/255.0f;
             float lead = input->lead_ms*0.001f*(1+2*g/(1+old));
@@ -977,7 +1054,7 @@ static bool manual_targets(const upper_input_t *input, float dt, float battery_v
     if (!input->manual_world) { ax += rotation_x; ay += rotation_y; }
     float accel_limit = input->manual_accel_mm_s2 * 0.001f;
     float curve = 0;
-    if (agile_active && !braking && arc.valid && fabsf(arc.rate)>0.2f) {
+    if (agile_active && response < 1 && !braking && arc.valid && fabsf(arc.rate)>0.2f) {
         float goal = hypotf(vx,vy);
         if (goal>0.05f) {
             float ux = vx/goal, uy = vy/goal;
@@ -996,17 +1073,18 @@ static bool manual_targets(const upper_input_t *input, float dt, float battery_v
             }
         }
     }
-    float norm = hypotf(ax, ay);
-    float along = ax * manual_vx + ay * manual_vy;
-    if (norm > accel_limit && along < 0.0f) {
-        float speed = hypotf(manual_vx, manual_vy);
-        float lateral = (ay * manual_vx - ax * manual_vy) / speed;
-        /* 進行方向と逆向きの成分だけ拡張する。周期途中で反転する場合は停止までの時間に応じて拡張を縮める。 */
-        float brake_limit = fminf(manual_brake_ratio * accel_limit,
-            accel_limit + (1.0f - 1.0f / manual_brake_ratio) * speed / dt);
-        norm = hypotf(along / speed * (accel_limit / brake_limit), lateral);
+    manual_vec_t limited = limited_acceleration(ax, ay, accel_limit, dt);
+    ax = limited.x;
+    ay = limited.y;
+    if (response > 0 && response < 1) {
+        manual_vec_t direct = limited_acceleration(
+            (requested_x-manual_vx)/dt + (input->manual_world ? 0 : rotation_x),
+            (requested_y-manual_vy)/dt + (input->manual_world ? 0 : rotation_y), accel_limit, dt);
+        /* 生の速度偏差を混ぜると小さな重みでも加速度が飽和するため、制限後に補間する。 */
+        ax += response*(direct.x-ax);
+        ay += response*(direct.y-ay);
+        curve *= 1-response;
     }
-    if (norm > accel_limit) { ax *= accel_limit / norm; ay *= accel_limit / norm; }
     float alpha = clamp((omega - manual_omega) / dt, input->manual_heading ? manual_heading_accel : manual_rate_accel);
     for (unsigned int i = 0; i < WHEEL_COUNT; ++i) {
         manual_vec_t trial = manual_wheel_velocity(manual_vx + (ax - rotation_x) * dt,
@@ -1031,7 +1109,7 @@ static bool manual_targets(const upper_input_t *input, float dt, float battery_v
     }
     if (agile_active) {
         return agile_targets(input, headings, motoring_current, ax*acceleration_scale, ay*acceleration_scale,
-                             alpha*acceleration_scale, rotation_x, rotation_y, dt, limit, steer_x, steer_y, vx, vy, braking, curve*acceleration_scale);
+                             alpha*acceleration_scale, rotation_x, rotation_y, dt, limit, steer_x, steer_y, vx, vy, braking, curve*acceleration_scale, response);
     }
     manual_vx += (ax * acceleration_scale - rotation_x) * dt;
     manual_vy += (ay * acceleration_scale - rotation_y) * dt;
@@ -1041,31 +1119,11 @@ static bool manual_targets(const upper_input_t *input, float dt, float battery_v
     for (unsigned int i = 0; i < WHEEL_COUNT; ++i) {
         steer_range_t *range = &steering[i / 2U].range[i % 2U];
         manual_vec_t ref = manual_wheel_velocity(manual_vx, manual_vy, manual_omega, i);
-        float x = ref.x, y = ref.y;
-        float speed = hypotf(x, y);
-        wheels[i].manual_rpm = 0.0f;
+        float alignment;
         wheels[i].manual_ff = 0.0f;
-        if (speed < 0.001f) { continue; }
-        /* 候補選択と範囲検査は、ステア基板から取得したCAN角度系で行う。 */
-        float angle = -1000.0f * atan2f(y, x);
-        float best = INFINITY, selected = range->target_mrad;
-        float sign = 1.0f;
-        /* 180度刻みの候補を実舵角と比較する。奇数回の反転では駆動も反転する。 */
-        int first = (int)ceilf((range->lower_mrad - angle) / 3141.592654f);
-        int last = (int)floorf((range->upper_mrad - angle) / 3141.592654f);
-        for (int turn = first; turn <= last; ++turn) {
-            float candidate = angle + turn * 3141.592654f;
-            float cost = fabsf(candidate - angles[i] * 1000.0f);
-            if (fabsf(candidate - range->target_mrad) > 87.2665f) { cost += 87.2665f; }
-            if (cost >= best) { continue; }
-            best = cost;
-            selected = candidate;
-            sign = turn % 2 == 0 ? 1.0f : -1.0f;
+        if (!reference_wheel(range, ref, angles[i], range->target_mrad, 1, &wheels[i].manual_rpm, &alignment)) {
+            return false;
         }
-        if (!isfinite(best)) { return false; }
-        range->target_mrad = limit_target(selected, range);
-        float alignment = fmaxf(0.0f, cosf(range->target_mrad * 0.001f - angles[i]));
-        wheels[i].manual_rpm = sign * speed * rpm_per_mps * alignment;
         if (!input->manual_no_ff) {
             float longitudinal = force[i].x * headings[i].x + force[i].y * headings[i].y;
             bool braking = wheels[i].feedback.rpm * longitudinal < 0.0f;

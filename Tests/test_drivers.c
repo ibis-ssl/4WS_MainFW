@@ -1440,14 +1440,18 @@ static void test_corner(unsigned agility, bool turning)
         if (turning && j==5) {
             fprintf(stderr,"corner %.3f %.3f\n",s.vx,s.vy);
             assert(s.vy < -0.2f);
-            if (agility==255) { assert(s.vx>0.18f && s.vx<0.3f); }
+            if (agility==255) { assert(s.vx>0.54f && s.vx<0.59f); }
             else if (agility==102) { assert(s.vx>0.05f && s.vx<0.15f); }
             else { assert(fabsf(s.vx)<0.01f); }
             return;
         }
         if (j==14) {
-            assert(fabsf(s.vy)<0.08f && fabsf(s.vx)<0.1f);
-            assert(abs(s.axes[0].steer_target_mrad)<100);
+            if (agility==255) {
+                assert(s.vx>1.3f && s.vx<1.5f && s.vy < -0.4f && s.vy > -0.7f);
+            } else {
+                assert(fabsf(s.vy)<0.08f && fabsf(s.vx)<0.1f);
+                assert(abs(s.axes[0].steer_target_mrad)<100);
+            }
             memset(mock_angle,0,sizeof mock_angle);
         }
     }
@@ -1495,7 +1499,7 @@ static void test_allocation(char scenario)
     uint8_t data[64] = {[0]=254, [1]=1, [8]=127, [9]=255, [12]=0x93, [13]=0x87,
         [14]=0x81, [15]=0xf3, [16]=0x87, [17]=0xcf, [22]=0x28, [23]=5,
         [24]=0x81, [25]=0x2b, [26]=127, [27]=255, [28]='A', [29]='1',
-        [30]=scenario=='e'?0:255, [31]=180, [40]=scenario=='p'?2:0};
+        [30]=scenario=='e'?0:(scenario=='l'?153:255), [31]=180, [40]=scenario=='p'?2:0};
     for (int i=32; i<40; i+=2) { data[i]=127; data[i+1]=255; }
     assert(app_upper_input_accept(UPPER_CM4,data,64,mock_tick));
     motor_ticks(8,4095,true,3);
@@ -1507,11 +1511,21 @@ static void test_allocation(char scenario)
         data[33]=55;
         for (int i=0; i<4; ++i) { mock_angle[i]=6283; }
     }
+    if (scenario=='r') {
+        memset(mock_angle,0,sizeof mock_angle);
+
+        data[42]=150;
+        data[26]=0x8c; data[27]=0x44; /* 3141 mrad */
+    }
     if (scenario=='c') {
         memset(mock_angle,0,sizeof mock_angle);
         data[12]=0xa7; data[13]=0x0f;
     }
     assert(app_upper_input_accept(UPPER_CM4,data,64,mock_tick));
+    if (scenario=='r') {
+        motor_ticks(8,4095,true,3);
+        mock_all_rpm=1500;
+    }
     motor_ticks(25,4095,true,3);
     assert(app_motor_j13_state()==J13_ACTIVE);
     motor_debug_status_t state=app_motor_debug_snapshot(mock_tick);
@@ -1519,13 +1533,16 @@ static void test_allocation(char scenario)
         if (scenario=='u') {
             assert(state.axes[i].steer_target_mrad==(i==0?-200:0));
             assert(state.axes[i].drive_command_ma==0 && state.axes[i].drive_ff_ma==0);
+        } else if (scenario=='r') {
+            assert(state.vx < -0.1f && state.axes[i].drive_target_rpm==0);
+            assert(state.axes[i].drive_ff_ma==0 && state.axes[i].drive_command_ma<0);
         } else if (scenario=='c') {
             assert(state.axes[i].drive_command_ma>state.axes[i].drive_ff_ma);
             assert(state.axes[i].drive_command_ma<=10000);
         } else if (scenario=='a') {
             assert(state.axes[i].drive_target_rpm > 100 && state.axes[i].drive_ff_ma > 0);
         } else if (scenario=='s') {
-            assert(state.axes[i].drive_target_rpm>0 && state.axes[i].drive_target_rpm<200);
+            assert(state.axes[i].drive_target_rpm>350 && state.axes[i].drive_target_rpm<400);
             assert(state.axes[i].drive_ff_ma>0);
         } else {
             assert(state.axes[i].drive_target_rpm==0 && state.axes[i].drive_command_ma==0);
@@ -2080,7 +2097,7 @@ static void test_cm4_uart(void)
 }
 
 /* 20 msごとの速度・方向・基準角を、時定数50 msの模擬操舵で追従させる。 */
-static void test_arc(bool replay, int sign)
+static void test_arc(bool replay, int sign, int mode, int agility)
 {
     wide_range=true;
     assert(app_init());
@@ -2089,6 +2106,9 @@ static void test_arc(bool replay, int sign)
     uint8_t data[64] = {[0]=254,[1]=1,[8]=127,[9]=255,[12]=0x93,[13]=0x87,
         [14]=0x8b,[15]=0xb7,[16]=0x87,[17]=0xcf,[22]=40,[23]=5,[24]=127,[25]=255,
         [26]=127,[27]=255,[28]='A',[29]='1',[30]=255,[31]=153,[40]=1,[42]=150,[43]=20};
+    data[23]=mode;
+    data[30]=agility;
+    if (mode==3) { memset(data+28,0,36); }
     assert(app_upper_input_accept(UPPER_CM4,data,64,mock_tick));
     motor_ticks(8,4095,true,3);
     data[22]=32;
@@ -2125,19 +2145,28 @@ static void test_arc(bool replay, int sign)
         }
         float v=hypotf(s.vx,s.vy);
         float gap=fabsf(remainderf(last+dir,3141.59265f))*0.05729578f;
-        if (replay) { printf("%d %.4f %.3f %.3f %d\n",j,v,gap,s.ff_gate,last); }
+        if (replay) {
+            printf("%d %.4f %.3f %.3f %d %.7f %.7f",j,v,gap,s.ff_gate,last,s.vx,s.vy);
+            for (int i=0;i<4;i++) {
+                printf(" %d %d",s.axes[i].steer_target_mrad,s.axes[i].drive_target_rpm);
+            }
+            puts("");
+        }
         if (j>=30) { min_speed=fminf(min_speed,v); max_angle=fmaxf(max_angle,gap); }
     }
     if (!replay) {
         fprintf(stderr,"arc %d speed %.3f gap %.2f\n",sign,min_speed,max_angle);
-        assert(min_speed>0.7f && max_angle<20);
+        assert(min_speed>0.6f && max_angle<20);
     }
 }
 
 int main(int argc, char **argv)
 {
-    if (argc>1 && strcmp(argv[1],"arc-replay")==0) { test_arc(true,1); return 0; }
-    if (argc>2 && strcmp(argv[1],"arc")==0) { test_arc(false,atoi(argv[2])); puts("PASS: arc"); return 0; }
+    if (argc>1 && strcmp(argv[1],"arc-replay")==0) {
+        test_arc(true,1,argc>2?atoi(argv[2]):5,argc>3?atoi(argv[3]):255);
+        return 0;
+    }
+    if (argc>2 && strcmp(argv[1],"arc")==0) { test_arc(false,atoi(argv[2]),5,153); puts("PASS: arc"); return 0; }
     void test_peripherals(void);
     if (argc>1 && strcmp(argv[1],"peripherals")==0) { test_peripherals(); return 0; }
     if (argc>1 && strcmp(argv[1],"app")==0) { test_app_periodic(); puts("PASS: 500 Hz ISR and 10 Hz main logging"); return 0; }

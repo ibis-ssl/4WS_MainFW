@@ -61,12 +61,37 @@ for mode in range(3):
     subprocess.run([str(exe), 'uart-polar', str(mode)], check=True, cwd=out)
     subprocess.run([str(exe), 'uart-polar', str(mode), 'agile'], check=True, cwd=out)
 subprocess.run([str(exe), 'idle-angle'], check=True, cwd=out)
+# 実舵を模擬し、発進・直角変更・左右の円弧・反転・停止で4輪の目標を照合する。
+def replay(mode, agility, commands):
+    result = subprocess.run([str(exe), 'arc-replay', str(mode), str(agility)], check=True,
+                            cwd=out, text=True, input='\n'.join(commands)+'\n', stdout=subprocess.PIPE)
+    rows = [list(map(float, line.split())) for line in result.stdout.splitlines()]
+    assert len(rows) == len(commands)
+    return rows
+
+
+for sign in (-1, 1):
+    commands = ['3000 0 0']*25 + [f'3000 {sign*1571} {-sign*1571}']*40
+    commands += [f'3000 {sign*i*50} {-sign*i*50}' for i in range(120)]
+    commands += ['3000 3000 142']*40 + ['0 0 0']*40
+    baseline = replay(3, 255, commands)
+    full = replay(5, 255, commands)
+    near = replay(5, 254, commands)
+    # 実舵が直交する発進で、加速保留から直接積分までを確認する。
+    launch = [f'3000 {sign*1571} {-sign*1571}']*5
+    speeds = [replay(5, g, launch)[0][1] for g in (153, 204, 255)]
+    assert speeds[0] < 0.001 and 0.045 < speeds[1] < 0.055 and speeds[2] > 0.099, speeds
+    for index, (ref, actual, partial) in enumerate(zip(baseline, full, near)):
+        # vx, vyと全輪の角度・rpm。力配分のFF許可率は比較しない。
+        assert ref[5:] == actual[5:], (index, ref, actual)
+        assert max(abs(ref[i]-partial[i]) for i in (5, 6)) < 0.005, (index, ref, partial)
+    print('PASS: A1 full response', sign)
 for sign in (-1, 1):
     subprocess.run([str(exe), 'arc', str(sign)], check=True, cwd=out)
 for agility in (0, 102, 255):
     subprocess.run([str(exe), 'corner', str(agility)], check=True, cwd=out)
     subprocess.run([str(exe), 'corner', str(agility), 'turning'], check=True, cwd=out)
-for scenario in ('agile', 'efficient', 'same', 'large', 'preposition', 'unwind', 'correction'):
+for scenario in ('agile', 'efficient', 'same', 'large', 'preposition', 'unwind', 'correction', 'reverse'):
     subprocess.run([str(exe), 'allocation', scenario], check=True, cwd=out)
 subprocess.run([str(exe), 'uart-cal'], check=True, cwd=out)
 subprocess.run([str(exe), 'rtt-upper-cal'], check=True, cwd=out)
