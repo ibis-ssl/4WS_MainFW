@@ -32,6 +32,7 @@
 #include <assert.h>
 #include <math.h>
 #include <stdio.h>
+#include <stdlib.h>
 #include <string.h>
 
 uint32_t mock_primask, mock_tick;
@@ -2078,8 +2079,65 @@ static void test_cm4_uart(void)
     assert(app_upper_input_read(550).source == UPPER_NONE);
 }
 
+/* 20 msごとの速度・方向・基準角を、時定数50 msの模擬操舵で追従させる。 */
+static void test_arc(bool replay, int sign)
+{
+    wide_range=true;
+    assert(app_init());
+    mock_gpio_low=0;
+    manual_warmup();
+    uint8_t data[64] = {[0]=254,[1]=1,[8]=127,[9]=255,[12]=0x93,[13]=0x87,
+        [14]=0x8b,[15]=0xb7,[16]=0x87,[17]=0xcf,[22]=40,[23]=5,[24]=127,[25]=255,
+        [26]=127,[27]=255,[28]='A',[29]='1',[30]=255,[31]=153,[40]=1,[42]=150,[43]=20};
+    assert(app_upper_input_accept(UPPER_CM4,data,64,mock_tick));
+    motor_ticks(8,4095,true,3);
+    data[22]=32;
+    float min_speed=10, max_angle=0;
+    int last=0;
+    for (int j=0;j<500;j++) {
+        int speed=3000, dir=sign*j*50, anchor=-dir;
+        if (replay) {
+            char line[100], *tail;
+            if (!fgets(line,sizeof line,stdin)) { break; }
+            speed=(int)strtol(line,&tail,10);
+            dir=(int)strtol(tail,&tail,10);
+            anchor=(int)strtol(tail,NULL,10);
+        } else if (j>=120) { break; }
+        int wrapped=(int)roundf(remainderf(dir,6283.1853f));
+        int fields[6]={speed,wrapped,anchor,anchor,anchor,anchor};
+        for (int i=0;i<6;i++) {
+            int at=i<2 ? 24+2*i : 28+2*i;
+            data[at]=(32767+fields[i])>>8; data[at+1]=(32767+fields[i])&255;
+        }
+        data[1]=(data[1]+1)%201;
+        assert(app_upper_input_accept(UPPER_CM4,data,64,mock_tick));
+        motor_debug_status_t s={0};
+        for (int k=0;k<10;k++) {
+            motor_ticks(2,4095,true,3);
+            assert(app_motor_j13_state()==J13_ACTIVE);
+            s=app_motor_debug_snapshot(mock_tick);
+            int target=s.axes[0].steer_target_mrad;
+            if (!replay) { assert(abs(target-last)<40); }
+            last=target;
+            for (int i=0;i<4;i++) {
+                mock_angle[i]+=(int)roundf((s.axes[i].steer_target_mrad-mock_angle[i])*0.04f);
+            }
+        }
+        float v=hypotf(s.vx,s.vy);
+        float gap=fabsf(remainderf(last+dir,3141.59265f))*0.05729578f;
+        if (replay) { printf("%d %.4f %.3f %.3f %d\n",j,v,gap,s.ff_gate,last); }
+        if (j>=30) { min_speed=fminf(min_speed,v); max_angle=fmaxf(max_angle,gap); }
+    }
+    if (!replay) {
+        fprintf(stderr,"arc %d speed %.3f gap %.2f\n",sign,min_speed,max_angle);
+        assert(min_speed>0.7f && max_angle<20);
+    }
+}
+
 int main(int argc, char **argv)
 {
+    if (argc>1 && strcmp(argv[1],"arc-replay")==0) { test_arc(true,1); return 0; }
+    if (argc>2 && strcmp(argv[1],"arc")==0) { test_arc(false,atoi(argv[2])); puts("PASS: arc"); return 0; }
     void test_peripherals(void);
     if (argc>1 && strcmp(argv[1],"peripherals")==0) { test_peripherals(); return 0; }
     if (argc>1 && strcmp(argv[1],"app")==0) { test_app_periodic(); puts("PASS: 500 Hz ISR and 10 Hz main logging"); return 0; }
