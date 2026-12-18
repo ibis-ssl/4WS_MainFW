@@ -57,6 +57,10 @@ void cm4_uart_encode_feedback(uint8_t out[CM4_UART_FEEDBACK_SIZE], const cm4_uar
     out[6] = (uint8_t)(feedback->error_id >> 8U);
     write_float(out + 9, feedback->error_value);
     out[17] = feedback->ball_present;
+    write_float(out + 20, feedback->relative_deg);
+    memcpy(out + 56, feedback->current, 4);
+    write_float(out + 64, feedback->vx);
+    write_float(out + 68, feedback->vy);
     write_float(out + 24, feedback->battery_v);
     out[29] = feedback->fet_c;
     out[30] = feedback->coil_c[0];

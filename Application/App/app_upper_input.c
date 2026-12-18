@@ -60,7 +60,13 @@ static bool rtt_speed_allowed(const uint8_t *data)
 /* GUIの極座標入力は通常のAI指令と区別し、受信時に一度だけ直交変換する。 */
 static bool accept_polar(input_t *input, const uint8_t *data, uint32_t now)
 {
-    if (data[23] != 3U || (data[22] & ~(PAD_POLAR | 9U)) || data[1] > 200U) { return false; }
+    if (data[23] == 5U) {
+        if (be16(data + 28) != 0x4131U || data[40] > 3U || data[43] > 80U || be16(data + 41) > 500U) { return false; }
+        for (unsigned i = 32; i < 40; i += 2) {
+            if (be16(data+i) == 65535U) { return false; }
+        }
+    } else if (data[23] != 3U) { return false; }
+    if ((data[22] & ~(PAD_POLAR | 9U)) || data[1] > 200U) { return false; }
     if (data[22] & 8U) { input->pad_vx = input->pad_vy = 0; return true; }
     int32_t speed = (int32_t)be16(data + 24) - 32767;
     int32_t angle = (int32_t)be16(data + 26) - 32767;
@@ -96,7 +102,7 @@ bool app_upper_input_accept(upper_source_t source, const uint8_t *data, size_t s
     /* 同じ校正フレームの再送で有効期限を延長しない。 */
     if ((data[22] & STEER_INIT) && !(data[22] & 8U) && input->seen &&
         input->data[22] == STEER_INIT && data[1] == input->data[1]) { return false; }
-    if (data[23] == 5U) {
+    if (data[23] == 5U && !(data[22] & PAD_POLAR)) {
         for (unsigned int i = 24; i < 40U; i += 2U) {
             if (be16(data + i) == UINT16_MAX) { input->rejected++; return false; }
         }
@@ -147,7 +153,7 @@ upper_input_t app_upper_input_read(uint32_t now)
     out.vision_age_ms = be16(data + 20);
     out.latency_ms = be16(data + 18);
     out.heading_mrad = ((int32_t)be16(data + 8) - 32767) * 3142 / 32767;
-    if (out.mode == 5U) {
+    if (out.mode == 5U && !out.pad_polar) {
         for (unsigned int i = 0; i < 4U; ++i) {
             out.wheel_mm_s[i] = (int32_t)be16(data + 24 + 4U*i) - 32767;
             out.steer_mrad[i] = ((int32_t)be16(data + 26 + 4U*i) - 32767) * 31416 / 32767;
@@ -172,6 +178,16 @@ upper_input_t app_upper_input_read(uint32_t now)
         out.speed_mm_s = (int32_t)be16(data + 24) - 32767;
         out.drive = (uint8_t)(out.speed_mm_s != 0);
         if (out.pad_polar) {
+            if (out.mode == 5U) {
+                out.agility = data[30];
+                out.yaw_priority = data[31];
+                out.strategy = data[40];
+                out.lead_ms = data[43];
+                out.reverse_mm_s = be16(data + 41);
+                for (unsigned i = 0; i < 4; ++i) {
+                    out.steer_mrad[i] = (int32_t)be16(data + 32 + 2*i) - 32767;
+                }
+            }
             out.manual_vx_mm_s = cm4.pad_vx;
             out.manual_vy_mm_s = cm4.pad_vy;
             out.manual_limit_mm_s = (int32_t)be16(data + 14) - 32767;

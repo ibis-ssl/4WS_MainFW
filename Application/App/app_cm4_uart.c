@@ -77,9 +77,13 @@ void app_cm4_uart_feedback(uint32_t now, bool maintenance)
     if (app_power_features_mouse(now, &mouse)) { feedback.mouse_quality = (float)mouse.quality; }
 
     motor_debug_status_t motor = app_motor_debug_snapshot(now);
+    feedback.relative_deg = app_motor_manual_yaw_mrad() * 0.05729578f;
+    feedback.vx = motor.vx;
+    feedback.vy = motor.vy;
     steer_temperature_t temperature = app_motor_debug_temperature(now);
     for (unsigned int i = 0; i < 4U; ++i) {
         const motor_debug_axis_status_t *axis = &motor.axes[i];
+        feedback.current[i] = (uint8_t)lroundf(fabsf(axis->drive_command_ma * 0.01f));
         feedback.motor_rps[i] = axis->drive_fresh ? axis->drive_rpm / 60.0f : NAN;
         feedback.steer_mrad[i] = axis->steer_fresh && axis->cal_fresh && axis->steer_initialized ?
             axis->steer_angle_mrad : INT16_MIN;

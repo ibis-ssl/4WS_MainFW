@@ -36,6 +36,7 @@ typedef struct {
     float filtered_rpm;
     float integral;
     float prev_rpm, prev_derivative;
+    float amp_lo, amp_hi;
     float manual_rpm, manual_ff, manual_peak_ff;
     bool derivative_ready;
     int16_t command_ma;
@@ -64,6 +65,7 @@ static user_switch_t raw_key, running_key;
 static bool raw_mode, mode_active, neutral_seen;
 static bool network_init, network_latched;
 static bool fault, fault_handled, interrupted, rtt_motion, remote_button_motion;
+static bool agile_active;
 static bool manual_armed, manual_active;
 static upper_source_t manual_source;
 static uint8_t manual_mode;
@@ -444,7 +446,9 @@ static int16_t scut_drive_current(wheel_t *wheel, float target_rpm, float dt, dr
     float ff = manual_active ? wheel->manual_ff : 0.0f;
     float predicted = proportional + candidate + ff;
     float limit = manual_active ? manual_current_limit : drive_default.current_limit;
-    if ((predicted <= limit || error < 0.0f) && (predicted >= -limit || error > 0.0f)) {
+    float hi = manual_active && agile_active ? wheel->amp_hi : limit;
+    float lo = manual_active && agile_active ? wheel->amp_lo : -limit;
+    if ((predicted <= hi || error < 0.0f) && (predicted >= lo || error > 0.0f)) {
         wheel->integral = candidate;
     }
     float derivative = 0.0f;
@@ -458,7 +462,7 @@ static int16_t scut_drive_current(wheel_t *wheel, float target_rpm, float dt, dr
     wheel->prev_rpm = measured;
     wheel->prev_derivative = derivative;
     if (terms != NULL) { *terms = (drive_terms_t){.p = proportional, .i = wheel->integral, .ff = ff, .d = derivative}; }
-    return (int16_t)(clamp(proportional + wheel->integral + derivative + ff, limit) * 1000.0f);
+    return (int16_t)(fminf(hi, fmaxf(lo, proportional + wheel->integral + derivative + ff)) * 1000.0f);
 }
 
 static void bench_log(uint32_t now, bool driving, drive_terms_t terms)
@@ -697,6 +701,109 @@ static bool manual_forces(float ax, float ay, float alpha, const manual_vec_t di
     return true;
 }
 
+/* 実舵角で発生可能な合力・ヨーを、各輪の制約内で近似する。
+ * モーメントは代表半径50 mmで割り、力と同じ単位で評価する。 */
+static bool agile_targets(const upper_input_t *in, const manual_vec_t h[4], const float motor[4],
+                          float ax, float ay, float alpha, float rx, float ry, float dt, float limit)
+{
+    float load[4], lo[4], hi[4], arm[4], f[4] = {0};
+    float g = in->agility / 255.0f, yaw = 0.25f + 1.75f * in->yaw_priority / 255.0f;
+    float vx = manual_vx + (ax - rx) * dt, vy = manual_vy + (ay - ry) * dt;
+    float omega = manual_omega + alpha * dt;
+    /* 並進の先読みは指令を超えない範囲に限る。減速時は現在の向きを維持する。 */
+    float lead = in->lead_ms * 0.001f;
+    float remaining = hypotf(in->manual_vx_mm_s*0.001f, in->manual_vy_mm_s*0.001f);
+    if (ax*vx + ay*vy >= 0 && hypotf(vx, vy) < remaining) {
+        lead = fminf(lead, (remaining-hypotf(vx,vy))/fmaxf(0.001f,hypotf(ax,ay)));
+        vx += (ax-rx)*lead;
+        vy += (ay-ry)*lead;
+    }
+    float speed = hypotf(vx, vy);
+    float skid = g / (1.0f + 4.0f * speed * speed);
+    float align = 1.0f;
+    if (!manual_loads(ax, ay, load)) { return false; }
+    for (unsigned i = 0; i < 4; ++i) {
+        steering_t *board = &steering[i/2];
+        steer_range_t *range = &board->range[i%2];
+        float actual = board->axes[i%2].angle_mrad;
+        float anchor = in->strategy == 1 ? in->steer_mrad[i] : actual;
+        manual_vec_t v = manual_wheel_velocity(vx, vy, omega * (1.0f - skid), i);
+        float target = range->target_mrad;
+        if (in->strategy >= 2) {
+            target = in->steer_mrad[i];
+            if (target < range->lower_mrad || target > range->upper_mrad) { return false; }
+        } else if (hypotf(v.x, v.y) > 0.0001f) {
+            float base = -1000.0f * atan2f(v.y, v.x);
+            float best = INFINITY;
+            int first = (int)ceilf((range->lower_mrad-base)/3141.59265f);
+            int last = (int)floorf((range->upper_mrad-base)/3141.59265f);
+            for (int k = first; k <= last; ++k) {
+                float t = base + k * 3141.59265f;
+                float cost = fabsf(t-anchor) + 0.1f * fabsf(t-range->target_mrad);
+                if (cost < best) { best = cost; target = t; }
+            }
+            if (!isfinite(best)) { return false; }
+            /* 純旋回でも操舵量を連続的に減らす。 */
+            target += (actual-target) * skid * (0.04f / (0.04f + speed));
+        }
+        range->target_mrad = limit_target(target, range);
+        float err = fabsf(actual-range->target_mrad) * 0.001f;
+        align = fminf(align, fmaxf(0.0f, (0.35f-err)/0.26f));
+        arm[i] = (manual_x[i]*h[i].y - manual_y[i]*h[i].x) / 0.05f;
+        float rpm = wheels[i].feedback.rpm;
+        float friction = manual_floor_friction * load[i];
+        float pos = manual_wheel_force_per_amp(rpm < 0);
+        float neg = manual_wheel_force_per_amp(rpm > 0);
+        hi[i] = fminf(friction, pos * (rpm < 0 ? manual_current_limit : motor[i]));
+        lo[i] = -fminf(friction, neg * (rpm > 0 ? manual_current_limit : motor[i]));
+        wheels[i].amp_hi = hi[i]/pos;
+        wheels[i].amp_lo = lo[i]/neg;
+    }
+    /* 固定回数の射影勾配法。軽荷重ほど電流のペナルティを増す。 */
+    float tx = manual_mass_kg*ax, ty = manual_mass_kg*ay, tz = 0.0081f*alpha/0.05f;
+    float ex = 0, ey = 0, ez = 0;
+    for (unsigned pass = 0; pass <= 24; ++pass) {
+        ex = -tx; ey = -ty; ez = -tz;
+        for (unsigned i = 0; i < 4; ++i) {
+            ex += f[i]*h[i].x; ey += f[i]*h[i].y; ez += f[i]*arm[i];
+        }
+        if (pass == 24) { break; }
+        for (unsigned i = 0; i < 4; ++i) {
+            float loss = (0.025f + 0.3f*(1-g)) / fmaxf(load[i], 0.25f);
+            float grad = ex*h[i].x + ey*h[i].y + yaw*ez*arm[i] + loss*f[i];
+            f[i] = fminf(hi[i], fmaxf(lo[i], f[i]-0.047f*grad));
+        }
+    }
+    /* 目標の直交方向に力が漏れるときは、速度積分とFFを一緒に抑える。 */
+    float norm2 = tx*tx + ty*ty;
+    float side = fabsf(tx*ey-ty*ex)/(norm2+0.0001f);
+    float gate = fmaxf(0, 1-side/(0.05f+0.35f*g));
+    if (ax*manual_vx + ay*manual_vy >= 0) { gate *= align + g*(1-align); }
+    float progress = 1 + (tx*ex+ty*ey)/(norm2+0.0001f);
+    float linear = gate * fminf(1, fmaxf(0, progress));
+    float angular = fminf(1, fmaxf(0, 1 + tz*ez/(tz*tz+0.0001f)));
+    if (in->strategy == 2) { gate = linear = angular = 0; }
+    manual_vx += (ax*linear-rx)*dt;
+    manual_vy += (ay*linear-ry)*dt;
+    manual_omega += alpha*angular*gate*dt;
+    float scale = manual_speed_scale(manual_vx, manual_vy, manual_omega, limit);
+    manual_vx *= scale; manual_vy *= scale; manual_omega *= scale;
+    for (unsigned i = 0; i < 4; ++i) {
+        wheel_t *w = &wheels[i];
+        manual_vec_t v = manual_wheel_velocity(manual_vx, manual_vy, manual_omega, i);
+        w->manual_rpm = (v.x*h[i].x + v.y*h[i].y) * rpm_per_mps;
+        w->manual_ff = gate*f[i]/manual_wheel_force_per_amp(w->feedback.rpm*f[i] < 0);
+        if (w->manual_rpm*w->feedback.rpm < 0 &&
+            fabsf((float)w->feedback.rpm) > in->reverse_mm_s*0.001f*rpm_per_mps) {
+            w->manual_rpm = w->manual_ff = w->integral = 0;
+        }
+        if (in->strategy == 2) {
+            w->manual_rpm = w->manual_ff = w->amp_hi = w->amp_lo = w->integral = 0;
+        }
+    }
+    return true;
+}
+
 static bool manual_targets(const upper_input_t *input, float dt, float battery_voltage, float measured_omega)
 {
     float angles[WHEEL_COUNT];
@@ -771,6 +878,10 @@ static bool manual_targets(const upper_input_t *input, float dt, float battery_v
         acceleration_scale = lo;
         if (!manual_forces(ax * lo, ay * lo, alpha * lo, directions, motoring_current, force)) { return false; }
     }
+    if (agile_active) {
+        return agile_targets(input, headings, motoring_current, ax*acceleration_scale, ay*acceleration_scale,
+                             alpha*acceleration_scale, rotation_x, rotation_y, dt, limit);
+    }
     manual_vx += (ax * acceleration_scale - rotation_x) * dt;
     manual_vy += (ay * acceleration_scale - rotation_y) * dt;
     manual_omega += alpha * acceleration_scale * dt;
@@ -819,6 +930,7 @@ static bool manual_targets(const upper_input_t *input, float dt, float battery_v
 motor_debug_status_t app_motor_debug_snapshot(uint32_t now)
 {
     motor_debug_status_t result = {
+        .vx = manual_active ? manual_vx : 0, .vy = manual_active ? manual_vy : 0,
         .state = app_motor_debug_status(), .mode_active = mode_active,
         .target_rpm = motion == MOTOR_DEBUG_DRIVE ? (int16_t)lroundf(ramped_rpm) : 0,
     };
@@ -1020,10 +1132,18 @@ static void process_manual(uint32_t now, const upper_input_t *input, const yaw_g
         }
         return;
     }
+    bool agile = input->mode == 5U && input->pad_polar;
+    if (manual_active && (agile != agile_active || (agile && input->strategy == 2 &&
+        (hypotf(manual_vx, manual_vy) > 0.001f || fabsf(manual_omega) > 0.001f)))) {
+        begin_stop(now);
+        send_stops(now);
+        return;
+    }
     if (!manual_active) {
         if (!manual_armed) { return; }
         if (!motion_ready(MOTOR_DEBUG_DRIVE, now, true)) { manual_reason = "MOVING"; manual_armed = false; return; }
         begin_motion(MOTOR_DEBUG_DRIVE, USER_SWITCH_NONE, now);
+        agile_active = agile;
         manual_active = true;
         manual_reason = "NONE";
         manual_origin = *gyro;

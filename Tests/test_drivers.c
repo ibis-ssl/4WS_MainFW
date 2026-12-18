@@ -543,6 +543,7 @@ static bool inject_range_reply(unsigned int bus)
 
 static bool mock_power_silent;
 static bool mock_slow_steer_can2_silent, mock_steer_can2_invalid;
+static int16_t mock_angle[4];
 static uint8_t mock_initial_angle;
 static uint8_t mock_g0_rpm;
 static uint16_t mock_all_rpm;
@@ -553,8 +554,10 @@ static void motor_ticks(unsigned int ms, uint16_t key_adc, bool c610_can2, uint8
         mock_tick++;
         adc_values[15] = key_adc;
         HAL_ADC_ConvHalfCpltCallback(&hadc1);
-        const uint8_t zeros[8] = {0};
         for (unsigned int bus = 0; bus < BOARD_CAN_COUNT; ++bus) {
+            uint8_t zeros[8] = {0};
+            memcpy(zeros, &mock_angle[2*bus], 2);
+            memcpy(zeros+4, &mock_angle[2*bus+1], 2);
             can_free[bus] = 3;
             const uint16_t first = (uint16_t)(2U * bus);
             if (mock_tick % 10U == 0U) {
@@ -1365,7 +1368,35 @@ static void test_rtt_manual_slow_feedback(void)
     assert(strcmp(app_motor_manual_status(), "WAIT") == 0);
 }
 
-static void test_network_polar(unsigned int mode)
+/* 同じ30度の誤差でも左右で横力が相殺できる場合だけ加速できる。 */
+static void test_allocation(char scenario)
+{
+    assert(app_init());
+    mock_gpio_low = 0;
+    manual_warmup();
+    for (int i=0; i<4; i++) { mock_angle[i] = scenario != 's' && i>=2 ? -524 : 524; }
+    uint8_t data[64] = {[0]=254, [1]=1, [8]=127, [9]=255, [12]=0x93, [13]=0x87,
+        [14]=0x81, [15]=0xf3, [16]=0x87, [17]=0xcf, [22]=0x28, [23]=5,
+        [24]=0x81, [25]=0x2b, [26]=127, [27]=255, [28]='A', [29]='1',
+        [30]=scenario=='e'?0:255, [31]=180, [40]=scenario=='p'?2:0};
+    for (int i=32; i<40; i+=2) { data[i]=127; data[i+1]=255; }
+    assert(app_upper_input_accept(UPPER_CM4,data,64,mock_tick));
+    motor_ticks(8,4095,true,3);
+    data[22]=32; data[1]++;
+    assert(app_upper_input_accept(UPPER_CM4,data,64,mock_tick));
+    motor_ticks(25,4095,true,3);
+    assert(app_motor_j13_state()==J13_ACTIVE);
+    motor_debug_status_t state=app_motor_debug_snapshot(mock_tick);
+    for (int i=0; i<4; i++) {
+        if (scenario=='a') {
+            assert(state.axes[i].drive_target_rpm > 100 && state.axes[i].drive_ff_ma > 0);
+        } else {
+            assert(state.axes[i].drive_target_rpm==0 && state.axes[i].drive_command_ma==0);
+        }
+    }
+}
+
+static void test_network_polar(unsigned int mode, bool agile)
 {
     assert(app_init());
     mock_gpio_low = mode;
@@ -1373,6 +1404,13 @@ static void test_network_polar(unsigned int mode)
     uint8_t data[64] = {[0]=0xfe, [1]=198, [8]=0x7f, [9]=0xff, [12]=0x8b, [13]=0xb7,
         [14]=0x81, [15]=0xf3, [16]=0x87, [17]=0xcf, [22]=0x21, [23]=3,
         [24]=0x81, [25]=0x2b, [26]=0x7f, [27]=0xff};
+    if (agile) {
+        data[23] = 5;
+        assert(!app_upper_input_accept(UPPER_CM4, data, 64, mock_tick));
+        data[28] = 'A'; data[29] = '1'; data[30] = data[31] = 128;
+        data[40] = 1;
+        for (unsigned i=32; i<40; i+=2) { data[i]=127; data[i+1]=255; }
+    }
     assert(!app_upper_input_accept(UPPER_RTT, data, 64, mock_tick));
     assert(app_upper_input_accept(UPPER_CM4, data, 64, mock_tick));
     motor_ticks(3, 4095, true, 3);
@@ -1394,7 +1432,11 @@ static void test_network_polar(unsigned int mode)
     mock_gyro_z = 328;
     motor_ticks(38, 4095, true, 3);
     assert(app_motor_manual_yaw_mrad() > 5);
-    assert(angle_mrad(0, 0) > 0 && angle_mrad(0, 1) < 0);
+    if (agile) {
+        motor_debug_status_t status = app_motor_debug_snapshot(mock_tick);
+        assert(status.axes[0].drive_target_rpm < status.axes[3].drive_target_rpm);
+        assert(angle_mrad(0,0) > angle_mrad(0,1));
+    } else { assert(angle_mrad(0, 0) > 0 && angle_mrad(0, 1) < 0); }
     mock_gyro_z = 0;
     assert(!app_upper_input_accept(UPPER_CM4, data, 64, mock_tick));
     data[1]=0;
@@ -1914,7 +1956,8 @@ int main(int argc, char **argv)
     if (argc>1 && strcmp(argv[1],"rtt-manual-voltage")==0) { test_rtt_manual_voltage(); puts("PASS: RTT manual motoring limit uses the battery voltage"); return 0; }
     if (argc>1 && strcmp(argv[1],"rtt-manual-braking")==0) { test_rtt_manual_braking(); puts("PASS: RTT manual braking and acceleration limits"); return 0; }
     if (argc>1 && strcmp(argv[1],"rtt-manual-slow")==0) { test_rtt_manual_slow_feedback(); puts("PASS: slow calibration telemetry and fast-angle disconnect"); return 0; }
-    if (argc>2 && strcmp(argv[1],"uart-polar")==0) { test_network_polar((unsigned int)(argv[2][0]-'0')); puts("PASS: UART polar drive"); return 0; }
+    if (argc>2 && strcmp(argv[1],"allocation")==0) { test_allocation(argv[2][0]); puts("PASS: allocation"); return 0; }
+    if (argc>2 && strcmp(argv[1],"uart-polar")==0) { test_network_polar((unsigned int)(argv[2][0]-'0'), argc>3); puts("PASS: UART polar drive"); return 0; }
     if (argc>1 && strcmp(argv[1],"uart-cal")==0) { test_network_calibration(); puts("PASS: UART calibration"); return 0; }
     if (argc>1 && strcmp(argv[1],"rtt-upper-cal")==0) { test_rtt_upper_calibration(); puts("PASS: RTT calibration and keepalive in SW7 0-2"); return 0; }
     if (argc>1 && strcmp(argv[1],"power-fw")==0) { test_power_firmware(); puts("PASS: power firmware update, recovery after lost block ACK and boot verification"); return 0; }

@@ -50,6 +50,7 @@ typedef struct {
 typedef struct {
     motor_debug_axis_status_t axes[4];
     motor_debug_state_t state;
+    float vx, vy;
     int16_t target_rpm;
     bool mode_active;
     bool can_init, can_steer, can_drive;

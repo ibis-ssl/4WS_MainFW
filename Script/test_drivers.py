@@ -59,6 +59,9 @@ subprocess.run([str(exe), 'rtt-manual-braking'], check=True, cwd=out)
 subprocess.run([str(exe), 'rtt-manual-slow'], check=True, cwd=out)
 for mode in range(3):
     subprocess.run([str(exe), 'uart-polar', str(mode)], check=True, cwd=out)
+    subprocess.run([str(exe), 'uart-polar', str(mode), 'agile'], check=True, cwd=out)
+for scenario in ('agile', 'efficient', 'same', 'preposition'):
+    subprocess.run([str(exe), 'allocation', scenario], check=True, cwd=out)
 subprocess.run([str(exe), 'uart-cal'], check=True, cwd=out)
 subprocess.run([str(exe), 'rtt-upper-cal'], check=True, cwd=out)
 subprocess.run([str(exe), 'power-fw'], check=True, cwd=out)
