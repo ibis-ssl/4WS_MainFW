@@ -13,7 +13,7 @@ RoboCup SSL用ロボットの4輪ステアリング機体に搭載するメイ�
 | 通常モード | CM4からのコマンドを受け付けて動作する | [共通の設計案・未決事項](../specs/proposals/control_modes.md#実装前に確定する事項)を参照 |
 | モーターデバッグ | SW7のコード3で、ボタンからAtlasの初期化・角度指令・C610速度指令を操作する | [操作と実機確認](atlas_bringup.md#モーターデバッグの操作) |
 
-モーターデバッグへの出入りと停止処理を実装済みです。J13のUARTで上位指令を受け、診断、帰還送信、[極座標手動操作](atlas_bringup.md#j13で極座標手動操作)と[Mode 5 A1](atlas_bringup.md#mode-5-a1)、[操舵初期校正](atlas_bringup.md#j13で操舵を初期校正)に使います。上位指令による通常走行は未実装です。基礎ドライバと[CAN・IMU・OLED](peripherals.md)の取得・診断機能の実機検証は[検証記録](records/README.md)にまとめています。
+モーターデバッグへの出入りと停止処理を実装済みです。J13のUARTで上位指令を受け、診断、帰還送信、[極座標手動操作](atlas_bringup.md#j13で極座標手動操作)と[Mode 5 A1](atlas_bringup.md#mode-5-a1)・[制御診断](../specs/common/drive_status.md#atlasの制御診断)、[操舵初期校正](atlas_bringup.md#j13で操舵を初期校正)に使います。上位指令による通常走行は未実装です。基礎ドライバと[CAN・IMU・OLED](peripherals.md)の取得・診断機能の実機検証は[検証記録](records/README.md)にまとめています。
 
 ## 通信仕様と実装状況
 

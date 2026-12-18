@@ -43,6 +43,30 @@ void app_cm4_uart_receive(uint32_t now)
     }
 }
 
+static void diag_word(uint8_t *dst, int32_t value)
+{
+    dst[0] = (uint8_t)value;
+    dst[1] = (uint8_t)((uint32_t)value >> 8);
+}
+
+static void control_diag(uint8_t *d, const motor_debug_status_t *motor, uint8_t cycle)
+{
+    d[6] = (uint8_t)lroundf(255 * motor->ff_gate);
+    d[7] = (uint8_t)lroundf(255 * motor->accel_ratio);
+    for (unsigned i = 0; i < 4; ++i) {
+        const motor_debug_axis_status_t *axis = &motor->axes[i];
+        diag_word(d+8+2*i, axis->steer_target_valid ? axis->steer_target_mrad : INT16_MIN);
+        diag_word(d+16+2*i, axis->drive_ff_ma);
+        diag_word(d+24+2*i, axis->drive_command_ma - axis->drive_ff_ma);
+        diag_word(d+40+2*i, axis->drive_target_rpm);
+        if (i%2 == 0) {
+            diag_word(d+32+i, axis->cal_age_ms < 65535 ? axis->cal_age_ms : 65535);
+            diag_word(d+36+i, axis->steer_age_ms < 65535 ? axis->steer_age_ms : 65535);
+        }
+    }
+    cm4_uart_finish_diag(d, cycle, check_counter);
+}
+
 void app_cm4_uart_feedback(uint32_t now, bool maintenance)
 {
 #ifdef ATLAS_SLOT
@@ -85,15 +109,18 @@ void app_cm4_uart_feedback(uint32_t now, bool maintenance)
         const motor_debug_axis_status_t *axis = &motor.axes[i];
         feedback.current[i] = (uint8_t)lroundf(fabsf(axis->drive_command_ma * 0.01f));
         feedback.motor_rps[i] = axis->drive_fresh ? axis->drive_rpm / 60.0f : NAN;
-        feedback.steer_mrad[i] = axis->steer_fresh && axis->cal_fresh && axis->steer_initialized ?
+        /* 連続した高速帰還の有効角は校正済みを含意する。再接続時は校正通知を再要求する。 */
+        feedback.steer_mrad[i] = axis->steer_fresh && axis->cal_seen && axis->steer_initialized &&
+            axis->steer_state != 2U && axis->steer_state != 6U ?
             axis->steer_angle_mrad : INT16_MIN;
         if ((temperature.valid_mask & (1U << i)) != 0U && temperature.decic[i] > 0) {
             feedback.steer_c[i] = (uint8_t)fminf(255.0f, temperature.decic[i] / 10.0f);
         }
     }
-    uint8_t frame[CM4_UART_FEEDBACK_SIZE + CM4_UART_STATUS_SIZE];
+    uint8_t frame[CM4_UART_FEEDBACK_SIZE + CM4_UART_STATUS_SIZE + CM4_UART_DIAG_SIZE];
     uint8_t next_sequence = (uint8_t)(tx_sequence + 1U);
     cm4_uart_encode_feedback(frame, &feedback, check_counter, next_sequence);
     cm4_uart_encode_status(frame + CM4_UART_FEEDBACK_SIZE, next_sequence, (uint8_t)app_motor_j13_state(), check_counter);
+    control_diag(frame + CM4_UART_FEEDBACK_SIZE + CM4_UART_STATUS_SIZE, &motor, next_sequence);
     if (board_cm4_uart_write(frame, sizeof(frame))) { tx_sequence = next_sequence; }
 }

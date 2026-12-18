@@ -45,12 +45,12 @@ typedef struct {
     int16_t steer_initial_mrad, steer_lower_mrad, steer_upper_mrad;
     uint16_t steer_current_ma;
     uint8_t steer_state;
-    bool drive_fresh, steer_fresh, cal_fresh, steer_initialized, steer_target_valid;
+    bool drive_fresh, steer_fresh, cal_seen, cal_fresh, steer_initialized, steer_target_valid;
 } motor_debug_axis_status_t;
 typedef struct {
     motor_debug_axis_status_t axes[4];
     motor_debug_state_t state;
-    float vx, vy;
+    float vx, vy, ff_gate, accel_ratio;
     int16_t target_rpm;
     bool mode_active;
     bool can_init, can_steer, can_drive;

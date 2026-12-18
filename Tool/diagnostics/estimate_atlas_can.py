@@ -28,9 +28,9 @@ def estimate(profile, rate, command_hz, feedback_hz, groups, power_fps,
         periodic = 10 * (classic_us(8) + fd_us(20, fd_rate)) + fd_us(12, fd_rate)
         calibration = 2 * math.ceil(calibration_bytes / 56) * fd_us(64, fd_rate)
     elif profile == 'classic16_pair':
-        # 指令は両上限込み2軸8byte。基板制御2byte/10Hz、温度4byteと初期校正8byte/1Hz。
+        # 指令は両上限込み2軸8byte。基板制御2byte/10Hz、温度4byte/1Hz、初期校正8byte/199ms。
         steering = rate * 2 * classic_us(8)
-        periodic = 10 * classic_us(2) + classic_us(4) + classic_us(8)
+        periodic = 10 * classic_us(2) + classic_us(4) + (1000 / 199) * classic_us(8)
         calibration = 2 * math.ceil(calibration_bytes / 4) * classic_us(8)
     else:
         # 既存案は指令/電流が各4byte、角度+速度が8byte。packedは角度+電流8byte。

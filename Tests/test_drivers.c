@@ -167,7 +167,7 @@ HAL_StatusTypeDef HAL_UART_Receive_DMA(UART_HandleTypeDef *h, uint8_t *data, uin
 HAL_StatusTypeDef HAL_UART_Transmit_DMA(UART_HandleTypeDef *h, uint8_t *data, uint16_t length)
 {
     if (h == &hlpuart1) {
-        assert(length == CM4_UART_FEEDBACK_SIZE + CM4_UART_STATUS_SIZE && h->hdmatx->Init.Mode == DMA_NORMAL);
+        assert(length == CM4_UART_FEEDBACK_SIZE + CM4_UART_STATUS_SIZE + CM4_UART_DIAG_SIZE && h->hdmatx->Init.Mode == DMA_NORMAL);
         cm4_tx = data;
         cm4_tx_count++;
         return HAL_OK;
@@ -526,6 +526,7 @@ static bool inject_startup_reply(unsigned int bus)
     return true;
 }
 
+static bool wide_range;
 static bool inject_range_reply(unsigned int bus)
 {
     static unsigned int last_sequence[2];
@@ -534,7 +535,7 @@ static bool inject_range_reply(unsigned int bus)
     if (!request || request->data[3] == last_sequence[bus]) { return false; }
     last_sequence[bus] = request->data[3];
     uint8_t data[8] = {0xD4, 0x8A, request->data[2], request->data[3]};
-    const int32_t edge = (bus == 0U && (data[2] & 1U) == 0U) ? 40000 : 60000;
+    const int32_t edge = wide_range ? 540000 : (bus == 0U && (data[2] & 1U) == 0U) ? 40000 : 60000;
     int32_t value = request->data[4] == 7U ? -edge : request->data[4] == 8U ? edge : 0;
     for (unsigned int i = 0; i < 4U; ++i) { data[4U + i] = (uint8_t)((uint32_t)value >> (8U * i)); }
     inject(bus, id + 1U, data);
@@ -1347,6 +1348,26 @@ static void test_rtt_manual_voltage(void)
     assert(!app_motor_wheel_motion(mock_tick, &wheel_motion));
 }
 
+static void test_idle_angle(void)
+{
+    assert(app_init());
+    mock_gpio_low=0;
+    manual_warmup();
+    mock_slow_steer_can2_silent=true;
+    motor_ticks(3010,4095,true,3);
+    mock_angle[2]=300;
+    HAL_UART_TxCpltCallback(&hlpuart1);
+    motor_ticks(10,4095,true,3);
+    assert(cm4_tx[104]==0x81 && cm4_tx[105]==0x38);
+    assert(!app_motor_debug_snapshot(mock_tick).can_drive);
+    mock_slow_steer_can2_silent=false;
+    HAL_UART_TxCpltCallback(&hlpuart1);
+    motor_ticks(10,4095,true,2);
+    HAL_UART_TxCpltCallback(&hlpuart1);
+    motor_ticks(10,4095,true,2);
+    assert(cm4_tx[104]==0xff && cm4_tx[105]==0xff);
+}
+
 static void test_rtt_manual_slow_feedback(void)
 {
     assert(app_init());
@@ -1359,13 +1380,93 @@ static void test_rtt_manual_slow_feedback(void)
         motor_ticks(35, 4095, true, 3);
         assert(strcmp(app_motor_manual_status(), "ACTIVE") == 0);
     }
+    HAL_UART_TxCpltCallback(&hlpuart1);
+    motor_ticks(10,4095,true,3);
+    assert(!app_motor_debug_snapshot(mock_tick).axes[2].cal_fresh);
+    assert(cm4_tx[137]==0xed && cm4_tx[140]==cm4_tx[4]);
+    assert((cm4_tx[170] + 256*cm4_tx[171]) >= 2500);
+    assert(cm4_tx[104]==0x7f && cm4_tx[105]==0xff && cm4_tx[106]==0x7f && cm4_tx[107]==0xff);
     mock_steer_can2_invalid = true;
-    motor_ticks(2, 4095, true, 3);
+    HAL_UART_TxCpltCallback(&hlpuart1);
+    motor_ticks(10, 4095, true, 3);
+    assert(cm4_tx[104]==0xff && cm4_tx[105]==0xff);
     assert(strcmp(app_motor_manual_reason(), "FEEDBACK") == 0);
     assert_stop(0); assert_stop(1);
     rtt_manual_command(0, 0, 0, 0, true);
     motor_ticks(40, 4095, true, 3);
     assert(strcmp(app_motor_manual_status(), "WAIT") == 0);
+}
+
+/* 右移動中に前進へ切り替え、操舵が遅れても以前の速度を引きずらないことを確認する。 */
+static void test_corner(unsigned agility)
+{
+    wide_range=true;
+    assert(app_init());
+    mock_gpio_low = 0;
+    manual_warmup();
+    uint8_t data[64] = {[0]=254, [1]=1, [8]=127, [9]=255, [12]=0x93, [13]=0x87,
+        [14]=0x8b, [15]=0xb7, [16]=0x87, [17]=0xcf, [22]=0x28, [23]=5,
+        [24]=0x8b, [25]=0xb7, [26]=0x79, [27]=0xdc, [28]='A', [29]='1',
+        [30]=agility, [31]=153, [40]=1, [42]=150, [43]=20};
+    for (int i=0; i<4; ++i) {
+        mock_angle[i] = 1571;
+        data[32+i*2]=0x86; data[33+i*2]=0x22;
+    }
+    assert(app_upper_input_accept(UPPER_CM4,data,64,mock_tick));
+    motor_ticks(8,4095,true,3);
+    data[22]=32;
+    for (int j=0; j<11; ++j) {
+        data[1]++;
+        assert(app_upper_input_accept(UPPER_CM4,data,64,mock_tick));
+        motor_ticks(20,4095,true,3);
+    }
+    motor_debug_status_t s = app_motor_debug_snapshot(mock_tick);
+    assert(s.vy < -0.9f && s.vy > -1.2f);
+    data[26]=127; data[27]=255;
+    for (int i=0; i<4; ++i) { data[32+i*2]=127; data[33+i*2]=255; }
+    for (int j=0; j<32; ++j) {
+        data[1]++;
+        assert(app_upper_input_accept(UPPER_CM4,data,64,mock_tick));
+        motor_ticks(20,4095,true,3);
+        s=app_motor_debug_snapshot(mock_tick);
+        assert(app_motor_j13_state()==J13_ACTIVE);
+        if (j==14) {
+            assert(fabsf(s.vy)<0.08f && fabsf(s.vx)<0.1f);
+            assert(abs(s.axes[0].steer_target_mrad)<100);
+            memset(mock_angle,0,sizeof mock_angle);
+        }
+    }
+    assert(s.vx>1.4f && fabsf(s.vy)<0.08f);
+    /* 一定速付近での速度偏差に対するPIDとFFの和を確認する。 */
+    mock_all_rpm = 10504;
+    for (int j=0; j<24; ++j) {
+        data[1]++;
+        assert(app_upper_input_accept(UPPER_CM4,data,64,mock_tick));
+        motor_ticks(20,4095,true,3);
+    }
+    s=app_motor_debug_snapshot(mock_tick);
+    assert(s.vx>2.98f);
+    mock_all_rpm = 10404;
+    motor_ticks(4,4095,true,3);
+    s=app_motor_debug_snapshot(mock_tick);
+    assert(s.axes[0].drive_command_ma>500 && s.axes[0].drive_command_ma<1200);
+    assert(abs(s.axes[0].drive_ff_ma)<50);
+
+    /* A1でも低速通知だけが欠落したときは現在角を送信し、無効角なら停止する。 */
+    mock_slow_steer_can2_silent=true;
+    for (int j=0; j<150; ++j) {
+        data[1]=(data[1]+1U)%201U;
+        assert(app_upper_input_accept(UPPER_CM4,data,64,mock_tick));
+        motor_ticks(20,4095,true,3);
+    }
+    HAL_UART_TxCpltCallback(&hlpuart1);
+    motor_ticks(10,4095,true,3);
+    assert(app_motor_j13_state()==J13_ACTIVE && cm4_tx[104]==127 && cm4_tx[105]==255);
+    assert(cm4_tx[137]==0xed && cm4_tx[170]+256*cm4_tx[171]>=3000);
+    mock_steer_can2_invalid=true;
+    motor_ticks(4,4095,true,3);
+    assert(app_motor_j13_state()==J13_WAIT);
+    assert_stop(0); assert_stop(1);
 }
 
 /* 同じ30度の誤差でも左右で横力が相殺できる場合だけ加速できる。 */
@@ -1956,6 +2057,8 @@ int main(int argc, char **argv)
     if (argc>1 && strcmp(argv[1],"rtt-manual-voltage")==0) { test_rtt_manual_voltage(); puts("PASS: RTT manual motoring limit uses the battery voltage"); return 0; }
     if (argc>1 && strcmp(argv[1],"rtt-manual-braking")==0) { test_rtt_manual_braking(); puts("PASS: RTT manual braking and acceleration limits"); return 0; }
     if (argc>1 && strcmp(argv[1],"rtt-manual-slow")==0) { test_rtt_manual_slow_feedback(); puts("PASS: slow calibration telemetry and fast-angle disconnect"); return 0; }
+    if (argc>1 && strcmp(argv[1],"idle-angle")==0) { test_idle_angle(); puts("PASS: idle angle"); return 0; }
+    if (argc>2 && strcmp(argv[1],"corner")==0) { test_corner((unsigned)atof(argv[2])); puts("PASS: A1 corner"); return 0; }
     if (argc>2 && strcmp(argv[1],"allocation")==0) { test_allocation(argv[2][0]); puts("PASS: allocation"); return 0; }
     if (argc>2 && strcmp(argv[1],"uart-polar")==0) { test_network_polar((unsigned int)(argv[2][0]-'0'), argc>3); puts("PASS: UART polar drive"); return 0; }
     if (argc>1 && strcmp(argv[1],"uart-cal")==0) { test_network_calibration(); puts("PASS: UART calibration"); return 0; }
