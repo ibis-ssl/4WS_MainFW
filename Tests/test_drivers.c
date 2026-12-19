@@ -411,10 +411,22 @@ static void interrupt_adc_publish(void)
     app_control_step();
     assert(app_control_user_switch()==USER_SWITCH_RIGHT);
 }
+static void assert_tone(unsigned hz)
+{
+    if (!hz) { assert(timer.CCR1 == 0); return; }
+    board_pwm_plan_t plan;
+    assert(board_pwm_calculate(170000000, hz, &plan));
+    if (timer.PSC != plan.prescaler || timer.ARR != plan.period || timer.CCR1 != plan.pulse) {
+        fprintf(stderr, "tick %u expected %u Hz, PSC=%u ARR=%u CCR=%u\n",
+                mock_tick, hz, timer.PSC, timer.ARR, timer.CCR1);
+        assert(false);
+    }
+}
+
 static void test_app_periodic(void)
 {
     assert(app_init());
-    assert(timer.CCR1 != 0U && (timer.PSC + 1U) * (timer.ARR + 1U) == 85000U);
+    assert_tone(1046);
     assert(uart_transfers==0);
     adc_values[15]=501; HAL_ADC_ConvHalfCpltCallback(&hadc1);
     mock_dmb_hook=interrupt_adc_publish;
@@ -424,8 +436,9 @@ static void test_app_periodic(void)
         mock_tick=t;
         if (t%2U==0) { mock_ipsr=1; mock_tim6.SR=TIM_FLAG_UPDATE; TIM6_DAC_IRQHandler(); mock_ipsr=0; }
         app_process();
-        if (t < 100U) { assert(timer.CCR1 != 0U); }
-        else { assert(timer.CCR1 == 0U); }
+        static const unsigned start[] = {1046,1174,1318,1396};
+        if (t < 200U) { assert_tone(start[t/50]); }
+        else if (t < 300U) { assert_tone(0); }
         if (t%100U==0) {
             assert(uart_transfers==t/100U && uart_contains("SYSTEM") && uart_contains("Ad="));
             assert(assert_uart_lines() == (t == 100U ? 4U : 1U));
@@ -2170,6 +2183,93 @@ static void test_yaw(void)
     assert(isnan(app_yaw_deg(204)));
 }
 
+static void test_alarm(void)
+{
+    assert(app_init());
+    unsigned power_at = 0;
+    for (unsigned t=1; t<=1200; ++t) {
+        motor_ticks(1,4095,true,3);
+        if (!power_at && power_board_supply_on()) { power_at=t; }
+        if (power_at) {
+            static const unsigned notes[] = {1046,1174,1046,1174,1318,1396};
+            assert_tone(t-power_at < 300 ? notes[(t-power_at)/50] : 0);
+        }
+    }
+    assert(power_at && app_board_reset_status()==BOARD_RESET_READY);
+    uint8_t cmd[64] = {[0]=0xfe,[1]=42,[22]=8,[23]=3};
+    assert(app_upper_input_accept(UPPER_CM4,cmd,64,mock_tick));
+    motor_ticks(5,4095,true,3);
+    assert_tone(0);
+    cmd[22]=9;
+    cmd[20]=1; cmd[21]=242; /* 観測から498 ms */
+    assert(app_upper_input_accept(UPPER_CM4,cmd,64,mock_tick));
+    motor_ticks(1,4095,true,3);
+    assert_tone(0);
+    motor_ticks(1,4095,true,3);
+    assert_tone(2000);
+    motor_ticks(42,4095,true,3);
+    assert_tone(0);
+    motor_ticks(42,4095,true,3);
+    assert_tone(2245);
+    motor_ticks(164,4095,true,3);
+    assert_tone(0);
+
+    motor_ticks(60,4095,false,3);
+    assert_tone(500);
+    motor_ticks(5,4095,true,3);
+    assert_tone(0);
+    mock_power_silent=true;
+    for (unsigned t=0; t<200 && power_board_battery_fresh(mock_tick); ++t) {
+        motor_ticks(1,4095,true,3);
+    }
+    assert(!power_board_battery_fresh(mock_tick));
+    assert_tone(500);
+    motor_ticks(402,4095,true,3);
+    assert_tone(0);
+    motor_ticks(402,4095,true,3);
+    assert_tone(561);
+    mock_gpio_low=3;
+    motor_ticks(1,4095,true,3);
+    assert_tone(0);
+    mock_gpio_low=0;
+    motor_ticks(1,4095,true,3);
+    assert_tone(500);
+
+    board_can_frame_t frame = {.id=0x290,.length=6,.received_ms=mock_tick,.data={0,0,0,0,0xf0,0x55}};
+    assert(app_motor_debug_accept_temperature(0,&frame));
+    motor_ticks(1,4095,true,3);
+    assert_tone(2000);
+    motor_ticks(202,4095,true,3);
+    assert_tone(0);
+    motor_ticks(202,4095,true,3);
+    assert_tone(2000);
+    frame=(board_can_frame_t){.id=0x224,.length=8,.received_ms=mock_tick,.data={71,40,40}};
+    assert(power_board_accept(BOARD_CAN_2,&frame));
+    motor_ticks(1,4095,true,3);
+    assert_tone(2200);
+    motor_ticks(80,4095,true,3);
+    assert_tone(0);
+    motor_ticks(119,4095,true,3);
+    assert_tone(2000);
+    assert(app_steer_update_begin(1,0x18000U,0,mock_tick));
+    motor_ticks(1,4095,true,3);
+    assert_tone(0);
+    assert(app_steer_update_abort());
+    motor_ticks(1,4095,true,3);
+    assert_tone(2000);
+    assert(app_power_update_begin(0x408U,0,1,mock_tick));
+    motor_ticks(1,4095,true,3);
+    assert_tone(0);
+    assert(app_power_update_abort());
+    app_motor_debug_latch_fault();
+    motor_ticks(1,4095,true,3);
+    assert_tone(2200);
+    motor_ticks(42,4095,true,3);
+    assert_tone(0);
+    motor_ticks(42,4095,true,3);
+    assert_tone(2200);
+}
+
 static void test_led(void)
 {
     extern bool mock_led[BOARD_GPIO_LED_COUNT];
@@ -2466,6 +2566,7 @@ int main(int argc, char **argv)
     if (argc>2 && strcmp(argv[1],"arc")==0) { test_arc(false,atoi(argv[2]),5,153); puts("PASS: arc"); return 0; }
     void test_peripherals(void);
     if (argc>1 && strcmp(argv[1],"peripherals")==0) { test_peripherals(); return 0; }
+    if (argc>1 && strcmp(argv[1],"alarm")==0) { test_alarm(); puts("PASS: buzzer patterns and priority"); return 0; }
     if (argc>1 && strcmp(argv[1],"led")==0) { test_led(); puts("PASS: LED"); return 0; }
     if (argc>1 && strcmp(argv[1],"app")==0) { test_app_periodic(); puts("PASS: 500 Hz ISR and 10 Hz main logging"); return 0; }
     if (argc>1 && strcmp(argv[1],"motor")==0) { test_motor_debug(); puts("PASS: Atlas/C610 motor debug, bus routing and stops"); return 0; }

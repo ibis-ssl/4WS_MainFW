@@ -1454,6 +1454,17 @@ steer_temperature_t app_motor_debug_temperature(uint32_t now)
     return result;
 }
 
+bool app_motor_links_fresh(uint32_t now)
+{
+    for (unsigned b = 0; b < BOARD_CAN_COUNT; ++b) {
+        if (!steering[b].seen || !fresh(now, steering[b].feedback_ms, ATLAS_TIMEOUT_MS)) { return false; }
+    }
+    for (unsigned i = 0; i < WHEEL_COUNT; ++i) {
+        if (!wheels[i].samples || !fresh(now, wheels[i].received_ms, DRIVE_TIMEOUT_MS)) { return false; }
+    }
+    return true;
+}
+
 float app_battery_voltage(uint32_t now)
 {
     steer_temperature_t t = app_motor_debug_temperature(now);

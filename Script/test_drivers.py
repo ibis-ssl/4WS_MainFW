@@ -35,7 +35,7 @@ sources = [
     'Application/Board/board_time.c', 'Application/Device/buzzer.c',
     'Application/Device/user_switch.c', 'Application/Device/user_switch_board.c',
     'Application/Protocol/power_packet.c', 'Application/Device/power_board.c',
-    'Application/Board/board_control_timer.c', 'Application/App/app_control.c', 'Application/App/app.c', 'Application/App/app_led.c',
+    'Application/Board/board_control_timer.c', 'Application/App/app_control.c', 'Application/App/app.c', 'Application/App/app_led.c', 'Application/App/app_buzzer.c',
     'Application/App/app_debug_uart.c',
 ]
 exe = out / 'test_drivers.exe'
@@ -43,6 +43,7 @@ subprocess.run([compiler, '-std=c11', '-Wall', '-Wextra', '-Werror',
     '-I', str(root / 'Tests/mocks'), '-I', str(root / 'Application'),
     *[str(root / source) for source in sources], '-o', str(exe)], check=True, cwd=out)
 subprocess.run([str(exe)], check=True, cwd=out)
+subprocess.run([str(exe), 'alarm'], check=True, cwd=out)
 subprocess.run([str(exe), 'led'], check=True, cwd=out)
 subprocess.run([str(exe), 'app'], check=True, cwd=out)
 subprocess.run([str(exe), 'peripherals'], check=True, cwd=out)

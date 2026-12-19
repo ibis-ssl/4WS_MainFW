@@ -1,8 +1,7 @@
-/* 電源の警告・復帰と、モードスイッチで選んだ単発ベンチ操作を管理する。 */
+/* 電源の復帰と、モードスイッチで選んだ単発ベンチ操作を管理する。 */
 #include "App/app_power_features.h"
 #include "App/app_board_reset.h"
 #include "App/app_motor_debug.h"
-#include "Device/buzzer.h"
 #include "Device/power_board.h"
 #include "Device/user_switch.h"
 #include "Protocol/orion_telemetry.h"
@@ -12,7 +11,7 @@
 
 enum { DRIBBLER_MODE = 4, KICKER_AUTO = 5, KICKER_MANUAL = 6, DEBOUNCE_MS = 30,
        FAULT_MODE = 9, TELEMETRY_MS = 200, HOLD_RESET_MS = 500, ARM_LIMIT_MS = 15000, KICK_INTERVAL_MS = 500 };
-static uint32_t key_at, mode_at, armed_at, drive_at, last_kick, warn_at;
+static uint32_t key_at, mode_at, armed_at, drive_at, last_kick;
 static uint8_t mode, notified;
 static uint8_t dribbler_duty_percent;
 static user_switch_t key;
@@ -30,7 +29,6 @@ void app_power_features_start(uint32_t now)
     key = USER_SWITCH_INVALID;
     key_at = mode_at = now;
     last_kick = now - KICK_INTERVAL_MS;
-    warn_at = now;
     neutral = press_used = armed = dribbler_active = dribbler_zero_sent = reset_sent = false;
     notified = 0;
     dribbler_duty_percent = 0;
@@ -126,26 +124,12 @@ void app_power_features_publish_fault(void)
     }
 }
 
-static void warnings(uint32_t now)
-{
-    power_board_status_t s;
-    (void)power_board_get_status(POWER_BOARD_CAN_BUS, &s);
-    bool hot = s.temperature_valid && now - s.temperature_ms < TELEMETRY_MS &&
-               (s.fet_temp > 70U || s.coil_temp[0] > 70U || s.coil_temp[1] > 70U);
-    bool low = app_battery_voltage(now) < 22.5f;
-    if ((hot || low) && now - warn_at >= 2000U) {
-        warn_at = now;
-        (void)buzzer_start(hot ? 2200U : 1400U, 80U);
-    }
-}
-
 void app_power_features_process(uint32_t now, bool update_locked, uint8_t selected, user_switch_t pressed, bool remote_button)
 {
     bool mode_changed = selected != mode;
     if (key != pressed) { key = pressed; key_at = now; press_used = false; }
     if (mode_changed) { mode = selected; mode_at = now; neutral = false; reset_sent = false; fault_reset_neutral = false; }
     bool fault = app_motor_debug_status() == MOTOR_DEBUG_FAULT || power_board_supply_fault();
-    if (!update_locked) { warnings(now); }
     if (update_locked || !fault) { fault_reset_neutral = false; }
     if (!update_locked && fault && selected == FAULT_MODE && now - mode_at >= DEBOUNCE_MS) {
         if (key == USER_SWITCH_NONE && now - key_at >= DEBOUNCE_MS) { fault_reset_neutral = true; }

@@ -10,7 +10,7 @@
 #include "Board/board_user_adc.h"
 #include "Board/board_buzzer.h"
 #include "Device/power_board.h"
-#include "Device/buzzer.h"
+#include "App/app_buzzer.h"
 #include "App/app_control.h"
 #include "Board/board_control_timer.h"
 #include "Board/board_time.h"
@@ -43,14 +43,12 @@ bool app_init(void)
     app_led_init(now);
     app_monitor_init();
     if (!board_control_timer_start(APP_CONTROL_FREQUENCY_HZ, app_control_step)) { return false; }
-    /* 起動通知だけを鳴らし、mainの時間管理で100 ms後にLowへ戻す。 */
-    return buzzer_start(2000U, 100U);
+    return app_buzzer_init(board_millis());
 }
 void app_process(void)
 {
     board_debug_uart_process();
     board_can_process();
-    buzzer_process();
     for (unsigned int bus = 0; bus < BOARD_CAN_COUNT; ++bus) {
         board_can_frame_t frame;
         for (unsigned int n = 0; n < 20U && board_can_receive((board_can_bus_t)bus, &frame); ++n) {
@@ -87,6 +85,7 @@ void app_process(void)
     app_power_update_process(now);
     app_steer_update_process(now);
     app_cm4_uart_feedback(now, app_steer_update_locked() || app_power_update_locked());
+    app_buzzer_process(now, mode, app_steer_update_locked() || app_power_update_locked());
     app_led_process(now);
     app_oled_pages_process(now, mode, pressed);
     /* 更新応答の回収を優先し、同期I2C転送をFlash書込み中に挟まない。 */

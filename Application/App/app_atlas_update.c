@@ -1,5 +1,6 @@
 /* J13の保守要求を検証し、停止中だけMainのA/B起動とCAN更新APIへ渡す。 */
 #include "App/app_atlas_update.h"
+#include "Device/buzzer.h"
 #include "App/app_steer_update.h"
 #include "App/app_power_update.h"
 #include "App/app_board_reset.h"
@@ -35,6 +36,7 @@ static uint32_t word(const uint8_t *p)
 
 static void request_reset(uint32_t request)
 {
+    buzzer_stop();
     RCC->APB1ENR1 |= RCC_APB1ENR1_PWREN | RCC_APB1ENR1_RTCAPBEN;
     (void)RCC->APB1ENR1;
     PWR->CR1 |= PWR_CR1_DBP;
