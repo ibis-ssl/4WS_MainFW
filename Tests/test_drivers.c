@@ -541,7 +541,7 @@ static bool inject_range_reply(unsigned int bus)
     last_sequence[bus] = request->data[3];
     uint8_t data[8] = {0xD4, 0x8A, request->data[2], request->data[3]};
     unsigned index = 2U*bus + (data[2] & 1U);
-    const int32_t edge = plant_edge[index] ? plant_edge[index] : wide_range ? 540000 : (bus == 0U && (data[2] & 1U) == 0U) ? 40000 : 60000;
+    const int32_t edge = plant_edge[index] ? plant_edge[index] : wide_range ? 540000 : (bus == 0U && (data[2] & 1U) == 0U) ? 60000 : 80000;
     int32_t value = request->data[4] == 7U ? -edge : request->data[4] == 8U ? edge : 0;
     for (unsigned int i = 0; i < 4U; ++i) { data[4U + i] = (uint8_t)((uint32_t)value >> (8U * i)); }
     inject(bus, id + 1U, data);
@@ -2363,8 +2363,8 @@ static int plant_loop(int argc, char **argv)
     for (unsigned i=0; i<4; ++i) {
         long limit = strtol(argv[i+2],NULL,10);
         if (limit<1571 || limit>31415) { return 2; }
-        /* Mainが30度の余白を引いた後で指定の指令範囲に一致させる。 */
-        plant_edge[i] = 30001 + (int32_t)ceil(limit/0.01745329252);
+        /* Mainが50度の余白を引いた後で指定の指令範囲に一致させる。 */
+        plant_edge[i] = 50001 + (int32_t)ceil(limit/0.01745329252);
     }
     wide_range = plant_enabled = true;
     assert(app_init());

@@ -163,10 +163,11 @@ static void accept_range(steering_t *board, const board_can_frame_t *frame)
     board->range_pending = false;
     if (field == RANGE_FIELD_COUNT - 1U) {
         const float mrad_per_mdeg = 0.01745329252f;
-        /* 両端から30度内側。RPCのmdeg切捨てと指令の整数mrad化を内向きに丸める。 */
-        int32_t lower = (int32_t)ceilf(((float)board->axis_read[0] + 30001.0f) * mrad_per_mdeg);
-        int32_t upper = (int32_t)floorf(((float)board->axis_read[1] - 30001.0f) * mrad_per_mdeg);
-        if (lower < -INT16_MAX || upper > INT16_MAX || lower > upper) { invalidate_range(board); return; }
+        /* 校正端から50度を除き、RPCのmdeg切捨て分も内向きに丸める。 */
+        const float margin_mdeg = 50000.0f + 1.0f;
+        int32_t lower = (int32_t)ceilf(((float)board->axis_read[0] + margin_mdeg) * mrad_per_mdeg);
+        int32_t upper = (int32_t)floorf(((float)board->axis_read[1] - margin_mdeg) * mrad_per_mdeg);
+        if (lower < -INT16_MAX || upper > INT16_MAX || lower >= 0 || upper <= 0) { invalidate_range(board); return; }
         steer_range_t *range = &board->range[axis];
         range->lower_mrad = (int16_t)lower;
         range->upper_mrad = (int16_t)upper;
