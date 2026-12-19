@@ -54,6 +54,7 @@ typedef struct {
     steer_range_t range[2];
     int32_t axis_read[RANGE_FIELD_COUNT];
     uint32_t feedback_ms, feedback_interval_ms, calibration_ms;
+    float peak_rate;
     uint32_t range_request_ms;
     uint8_t range_step, range_sequence, rpc_offset;
     bool seen, calibrated_message, range_pending;
@@ -72,6 +73,7 @@ static float plan_gate, plan_linear;
 static struct {
     float last_direction, rate, elapsed, steer_rate[4];
     uint32_t accepted;
+    uint8_t turns;
     bool valid;
 } arc;
 static bool manual_armed, manual_active;
@@ -218,7 +220,15 @@ bool app_motor_debug_accept(board_can_bus_t bus, const board_can_frame_t *frame)
             invalidate_range(board);
             interrupted = true;
         }
+        int prior[2] = {board->axes[0].angle_mrad, board->axes[1].angle_mrad};
         atlas_decode_feedback(frame->data, board->axes);
+        uint32_t elapsed = at - board->feedback_ms;
+        if (elapsed && elapsed <= 20U && board->seen) {
+            int change0 = abs(board->axes[0].angle_mrad - prior[0]);
+            int change1 = abs(board->axes[1].angle_mrad - prior[1]);
+            float peak = (float)(change0 > change1 ? change0 : change1) / elapsed;
+            board->peak_rate += elapsed/(20.0f+elapsed)*(fminf(peak,30)-board->peak_rate);
+        } else if (elapsed) { board->peak_rate = 0; }
         board->feedback_interval_ms = board->seen ? at - board->feedback_ms : UINT32_MAX;
         board->feedback_ms = at;
         board->seen = true;
@@ -649,7 +659,7 @@ static float manual_speed_scale(float vx, float vy, float omega, float limit)
     return limit / peak;
 }
 
-static bool manual_loads(float ax, float ay, float normal[WHEEL_COUNT])
+static bool distribute_load(float ax, float ay, float normal[WHEEL_COUNT], bool four_only)
 {
     const float weight = manual_mass_kg * 9.80665f;
     const float load_transfer = manual_mass_kg * manual_cg_height_m;
@@ -678,13 +688,18 @@ static bool manual_loads(float ax, float ay, float normal[WHEEL_COUNT])
             normal[i] = 0.0f;
             if ((mask & (1U << i)) == 0U) { continue; }
             float value = weight / (float)count + a * (manual_x[i] - cx) + b * (manual_y[i] - cy);
-            normal[i] = fmaxf(0.0f, value);
+            normal[i] = four_only ? value : fmaxf(0.0f, value);
             if (value < minimum) { minimum = value; lowest = i; }
         }
-        if (lowest == WHEEL_COUNT) { return true; }
+        if (four_only || lowest == WHEEL_COUNT) { return true; }
         mask &= ~(1U << lowest);
     }
     return false;
+}
+
+static bool manual_loads(float ax, float ay, float normal[WHEEL_COUNT])
+{
+    return distribute_load(ax, ay, normal, false);
 }
 
 static bool manual_forces(float ax, float ay, float alpha, const manual_vec_t directions[WHEEL_COUNT],
@@ -727,6 +742,7 @@ static bool manual_forces(float ax, float ay, float alpha, const manual_vec_t di
 static void arc_observe(const upper_input_t *in, float dt)
 {
     if (in->strategy != 1 || in->speed_mm_s < 100) {
+        arc.turns = 0;
         arc.valid = false;
         arc.rate = 0;
         return;
@@ -737,8 +753,11 @@ static void arc_observe(const upper_input_t *in, float dt)
     float delta = remainderf(direction - arc.last_direction, 6.28318531f);
     if (!arc.valid || arc.elapsed < 0.005f || arc.elapsed > 0.080f ||
         fabsf(delta) > 0.4f || fabsf(delta) > 12*arc.elapsed) {
+        arc.turns = 0;
         arc.rate = 0;
     } else {
+        if (delta*arc.rate <= 0 || fabsf(delta) < 0.2f*arc.elapsed) { arc.turns = 0; }
+        else if (arc.turns < 2) { arc.turns++; }
         float blend = arc.elapsed/(0.06f+arc.elapsed);
         arc.rate += blend*(clamp(delta/arc.elapsed, 7.0f)-arc.rate);
     }
@@ -975,7 +994,74 @@ static bool agile_targets(const upper_input_t *in, const manual_vec_t h[4], cons
     return true;
 }
 
-static bool manual_targets(const upper_input_t *input, float dt, float battery_voltage, float measured_omega)
+/* 連続した円弧でだけ、接線の駆動力と転動方向に直交する横力を別に制限する。 */
+static manual_vec_t arc_acceleration(manual_vec_t base, const manual_vec_t h[4],
+                                     const float motor[4], float vx, float vy, float limit,
+                                     float response, float dt, uint32_t now)
+{
+    float speed = hypotf(manual_vx, manual_vy);
+    float goal = hypotf(vx, vy);
+    if (!arc.valid || arc.turns < 2 || arc.elapsed > 0.04f || fabsf(arc.rate) < 0.6f ||
+        speed < 0.15f || goal < 0.9f || response <= 0 || limit <= 0 || limit >= 12) { return base; }
+    float peak = fmaxf(steering[0].peak_rate,steering[1].peak_rate);
+    if (peak > 7 && speed < 1.5f && goal > speed && limit > 3 &&
+        base.x*manual_vx+base.y*manual_vy > 0) {
+        float gain = fminf(1,(peak-7)/3)*fminf(1,(1.5f-speed)/.5f);
+        float scale = 1-gain*(1-3.0f/limit);
+        return (manual_vec_t){base.x*scale,base.y*scale};
+    }
+    float x = manual_vx/speed, y = manual_vy/speed;
+    float forward = x*vx + y*vy, cross = x*vy - y*vx;
+    /* 可動端で反転する前に制動する。舵軸は時計回り正。 */
+    float rate = fabsf(arc.rate);
+    float remaining = 100;
+    for (unsigned i=0; i<4; ++i) {
+        steering_t *board = &steering[i/2];
+        steer_range_t *range = &board->range[i%2];
+        float angle = board->axes[i%2].angle_mrad;
+        float distance = arc.rate > 0 ? angle-range->lower_mrad : range->upper_mrad-angle;
+        remaining = fminf(remaining,distance*.001f);
+    }
+    float brake = manual_brake_ratio*limit;
+    float safe = fmaxf(0.12f,(remaining/rate-.18f)*fminf(brake,6.0f));
+    if (speed > safe && goal > 0.9f) {
+        float tangent = fmaxf(-fminf(brake,6.0f), (safe-speed)/dt);
+        float normal = clamp(cross/dt,limit*.5f);
+        return (manual_vec_t){x*tangent-y*normal,y*tangent+x*normal};
+    }
+    if (speed < 0.6f || forward < 0.5f*goal || cross*arc.rate <= 0) { return base; }
+    float margin = 1;
+    for (unsigned i=0; i<4; ++i) {
+        if (!fresh(now,steering[i/2].feedback_ms,20) || !fresh(now,wheels[i].received_ms,10)) { return base; }
+        /* 逆転で等価な舵角にも同じ評価を使う。 */
+        float error = fabsf(x*h[i].y - y*h[i].x);
+        float amps = abs(wheels[i].command_ma)*0.001f;
+        float room = (motor[i]-amps)/3.0f;
+        margin = fminf(margin, fminf((0.48f-error)/0.30f,room));
+        margin = fminf(margin,(12-steering[i/2].peak_rate)/5);
+    }
+    float blend = response * fmaxf(0,margin) * fminf(1, (goal-0.9f)/0.5f)
+                  * fminf(1, (fabsf(arc.rate)-0.6f)/0.8f);
+    blend *= fminf(1, fmaxf(0,(goal*fabsf(arc.rate)/limit-1.0f)*4));
+    if (blend <= 0) { return base; }
+    float normal_limit = fminf(2*limit,12);
+    float normal = clamp(cross/dt,normal_limit);
+    float tangent = clamp((forward-speed)/0.08f,forward < speed ? brake : limit);
+    float ax = x*tangent-y*normal, ay = y*tangent+x*normal;
+    /* 追加する成分だけを、全輪に残す静荷重の余裕に応じて縮める。
+     * 4点支持時の荷重は加速度の一次式。支持点が減る前の解で補間する。 */
+    float load[4], trial[4];
+    distribute_load(base.x,base.y,load,true);
+    distribute_load(ax,ay,trial,true);
+    for (unsigned i=0; i<4; ++i) {
+        if (load[i] <= 0.6f) { return base; }
+        if (trial[i] < load[i]) { blend = fminf(blend,(load[i]-0.6f)/(load[i]-trial[i])); }
+    }
+    if (blend <= 0) { return base; }
+    return (manual_vec_t){base.x+blend*(ax-base.x),base.y+blend*(ay-base.y)};
+}
+
+static bool manual_targets(const upper_input_t *input, float dt, float battery_voltage, float measured_omega, uint32_t now)
 {
     float angles[WHEEL_COUNT];
     manual_vec_t headings[WHEEL_COUNT], directions[WHEEL_COUNT], force[WHEEL_COUNT];
@@ -1015,12 +1101,25 @@ static bool manual_targets(const upper_input_t *input, float dt, float battery_v
     manual_vx *= ref_scale; manual_vy *= ref_scale; manual_omega *= ref_scale;
     float rotation_x = -measured_omega * manual_vy, rotation_y = measured_omega * manual_vx;
     float steer_x = vx, steer_y = vy;
-    const float requested_x = vx, requested_y = vy;
     /* 自動操舵だけ、機動性0.6～1でMode 3の応答へ滑らかに移る。 */
     float r = agile_active && input->strategy <= 1 ? fmaxf(0, (input->agility-153)/102.0f) : 0;
     float response = r*r*(3-2*r);
     bool braking = agile_active && hypotf(vx,vy) < 0.001f;
     if (agile_active) { arc_observe(input,dt); }
+    if (agile_active && input->strategy == 1 && arc.turns >= 2 && arc.elapsed < .04f &&
+        response > 0 && input->manual_accel_mm_s2 < 12000 && !braking) {
+        /* 持続する向心加速度には過渡補正の余裕を残す。 */
+        float cap = fmaxf(8.0f,input->manual_accel_mm_s2*.0011f);
+        float demand = hypotf(vx,vy)*fabsf(arc.rate);
+        if (demand > cap) {
+            float factor = 1+response*(cap/demand-1);
+            vx *= factor;
+            vy *= factor;
+            steer_x = vx;
+            steer_y = vy;
+        }
+    }
+    const float requested_x = vx, requested_y = vy;
     if (agile_active && response < 1) {
         float old = hypotf(manual_vx, manual_vy);
         float goal = hypotf(vx,vy);
@@ -1062,6 +1161,15 @@ static bool manual_targets(const upper_input_t *input, float dt, float battery_v
     float ax = (vx - manual_vx) / dt, ay = (vy - manual_vy) / dt;
     if (!input->manual_world) { ax += rotation_x; ay += rotation_y; }
     float accel_limit = input->manual_accel_mm_s2 * 0.001f;
+    if (agile_active && input->strategy==1 && !braking && arc.turns >= 2 &&
+        arc.elapsed < .04f && response > 0 && accel_limit < 12) {
+        /* 反転前後は実測範囲に対する余裕が少なく、再加速で荷重が抜けやすい。 */
+        for (unsigned i=0; i<4; ++i) {
+            const steer_range_t *range = &steering[i/2].range[i%2];
+            float edge = fminf(angles[i]-range->lower_mrad*.001f,range->upper_mrad*.001f-angles[i]);
+            accel_limit = fminf(accel_limit,5+fmaxf(0,edge-3)*5);
+        }
+    }
     float curve = 0;
     if (agile_active && response < 1 && !braking && arc.valid && fabsf(arc.rate)>0.2f) {
         float goal = hypotf(vx,vy);
@@ -1093,6 +1201,12 @@ static bool manual_targets(const upper_input_t *input, float dt, float battery_v
         ax += response*(direct.x-ax);
         ay += response*(direct.y-ay);
         curve *= 1-response;
+    }
+    if (agile_active && input->strategy == 1 && !braking) {
+        manual_vec_t planned = arc_acceleration((manual_vec_t){ax,ay},headings,motoring_current,
+                                                requested_x,requested_y,accel_limit,response,dt,now);
+        ax = planned.x;
+        ay = planned.y;
     }
     float alpha = clamp((omega - manual_omega) / dt, input->manual_heading ? manual_heading_accel : manual_rate_accel);
     for (unsigned int i = 0; i < WHEEL_COUNT; ++i) {
@@ -1390,7 +1504,7 @@ static void process_manual(uint32_t now, const upper_input_t *input, const yaw_g
     const char *reason = NULL;
     power_board_status_t power;
     if (!power_board_get_status(POWER_BOARD_CAN_BUS, &power) || power.battery_voltage <= 0.0f) { reason = "POWER"; }
-    else if (!manual_targets(input, dt, power.battery_voltage, gyro->rate_rad_s)) { reason = "ANGLE"; }
+    else if (!manual_targets(input, dt, power.battery_voltage, gyro->rate_rad_s, now)) { reason = "ANGLE"; }
     else if (!send_steering(now) || !send_drive(now, elapsed)) { reason = "CAN_TX"; }
     if (reason != NULL) {
         manual_reason = reason;
