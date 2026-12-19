@@ -86,11 +86,10 @@ void app_cm4_uart_feedback(uint32_t now, bool maintenance)
     feedback_at += elapsed - elapsed % FEEDBACK_PERIOD_MS;
     if (maintenance) { return; }
 
-    cm4_uart_feedback_t feedback = {.battery_v = NAN, .capacitor_v = NAN, .mouse_quality = NAN};
+    cm4_uart_feedback_t feedback = {.battery_v = app_battery_voltage(now), .capacitor_v = NAN, .mouse_quality = NAN};
     power_board_status_t power;
     feedback.imu_yaw_deg = app_yaw_deg(now);
     if (power_board_get_status(POWER_BOARD_CAN_BUS, &power)) {
-        if (power_board_battery_fresh(now)) { feedback.battery_v = power.battery_voltage; }
         if (power.capacitor_valid && now - power.capacitor_ms < POWER_TELEMETRY_MAX_AGE_MS) {
             feedback.capacitor_v = power.capacitor_voltage;
         }

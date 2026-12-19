@@ -244,17 +244,14 @@ static const char *boot(void)
     }
 }
 
-static void battery_row(unsigned int index, const power_board_status_t *p, uint32_t now)
+static void battery_row(unsigned int index, uint32_t now)
 {
-    if (power_board_battery_fresh(now)) {
-        if (p->battery_voltage >= 100.0f) {
-            row(index, "VB RANGE");
-            return;
-        }
-        long dv = lroundf(p->battery_voltage * 10.0f);
-        row(index, "VB %ld.%ldV PWR %s", dv / 10, labs(dv % 10), power_board_supply_on() ? "ON" : "OFF");
+    float battery = app_battery_voltage(now);
+    if (isfinite(battery)) {
+        long dv = lroundf(battery * 10.0f);
+        row(index, "VB %ld.%ldV PWR %s", dv / 10, dv % 10, power_board_supply_on() ? "ON" : "OFF");
     } else {
-        row(index, "CAN2 POWER %s", rx_mark(false, p->battery_valid ? now - p->battery_ms : UINT32_MAX));
+        row(index, "VB -- PWR %s", power_board_supply_on() ? "ON" : "OFF");
     }
 }
 
@@ -592,15 +589,16 @@ static void upper_pages(uint32_t now, const imu_status_t *imu, const power_board
                 oled_invert_row(3 + b);
             }
         }
-        if (power_board_battery_fresh(now) && p->battery_voltage < 100) {
-            long cv = lroundf(p->battery_voltage * 100);
+        float battery = app_battery_voltage(now);
+        if (isfinite(battery)) {
+            long cv = lroundf(battery * 100);
             row(5, "PWR %ld.%02ldV EN%c OUT%c", cv / 100, cv % 100, flags ? '0' + ((p->flags >> 3) & 1) : '-',
                 flags ? '0' + ((p->flags >> 4) & 1) : '-');
-            if (p->battery_voltage < 22.5f) {
+            if (battery < 22.5f) {
                 oled_invert_row(5);
             }
         } else {
-            battery_row(5, p, now);
+            battery_row(5, now);
         }
         row(6, "CAL %u/4 TEMP %u/4", cal, temp);
         row(7, "%s",
@@ -668,11 +666,11 @@ static void upper_pages(uint32_t now, const imu_status_t *imu, const power_board
     case POWER: {
         bool hot = p->temperature_valid && now - p->temperature_ms < 200 &&
                    (p->fet_temp > 70 || p->coil_temp[0] > 70 || p->coil_temp[1] > 70);
-        bool low = power_board_battery_fresh(now) && p->battery_voltage < 22.5f;
+        bool low = app_battery_voltage(now) < 22.5f;
         const bool seen[] = {p->battery_valid, p->capacitor_valid, p->current_valid, p->temperature_valid};
         const uint32_t at[] = {p->battery_ms, p->capacitor_ms, p->current_ms, p->temperature_ms};
         const float values[] = {p->battery_voltage, p->capacitor_voltage, p->battery_current};
-        static const char *const labels[] = {"215 BAT", "216 CAP", "234 IB", "224 TEMP"};
+        static const char *const labels[] = {"215 PWR", "216 CAP", "234 IB", "224 TEMP"};
         for (unsigned i = 0; i < 4; ++i) {
             if (!seen[i] || now - at[i] >= 200) {
                 row(i + 1, "%s %s", labels[i], seen[i] ? "STALE" : "--");
@@ -694,6 +692,9 @@ static void upper_pages(uint32_t now, const imu_status_t *imu, const power_board
         break;
     }
     case VOLTAGES: {
+        float battery = app_battery_voltage(now);
+        if (isfinite(battery)) { decimal(2, "BAT REF", battery, "V"); }
+        else { row(2, "BAT REF --"); }
         steer_temperature_t t = app_motor_debug_temperature(now);
         if (power_board_battery_fresh(now)) {
             decimal(1, "215 PWR", p->battery_voltage, "V");
@@ -1004,7 +1005,7 @@ static void local_pages(uint32_t now, const power_board_status_t *p, const motor
     } else if (mode == 4U) {
         float rps;
         row(0, "M4 DRIBBLER");
-        battery_row(1, p, now);
+        battery_row(1, now);
         if (app_power_features_dribbler(now, &rps)) {
             numeric_row(2, "CAN1", rps * 60.0f, "RPM");
         } else {
@@ -1016,7 +1017,7 @@ static void local_pages(uint32_t now, const power_board_status_t *p, const motor
         row(7, "HOLD C TO RUN");
     } else if (mode == 5U || mode == 6U) {
         row(0, "M%u KICK %s", mode, mode == 5U ? "AUTO" : "MANUAL");
-        battery_row(1, p, now);
+        battery_row(1, now);
         capacitor_row(2, p, now);
         row(3, "CHARGE REQ %s", test.armed ? "100V" : "OFF");
         bool flags_fresh = p->flags_valid && now - p->flags_ms < 200U;
@@ -1044,7 +1045,7 @@ static void local_pages(uint32_t now, const power_board_status_t *p, const motor
         row(7, "CAL START IN M3");
     } else if (mode == 9U) {
         row(0, "M9 POWER - FAULT");
-        battery_row(1, p, now);
+        battery_row(1, now);
         capacitor_row(2, p, now);
         if (p->temperature_valid && now - p->temperature_ms < 2500U) {
             row(3, "T %u/%u/%u C", p->fet_temp, p->coil_temp[0], p->coil_temp[1]);

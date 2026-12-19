@@ -132,7 +132,7 @@ static void warnings(uint32_t now)
     (void)power_board_get_status(POWER_BOARD_CAN_BUS, &s);
     bool hot = s.temperature_valid && now - s.temperature_ms < TELEMETRY_MS &&
                (s.fet_temp > 70U || s.coil_temp[0] > 70U || s.coil_temp[1] > 70U);
-    bool low = power_board_battery_fresh(now) && s.battery_voltage < 22.5f;
+    bool low = app_battery_voltage(now) < 22.5f;
     if ((hot || low) && now - warn_at >= 2000U) {
         warn_at = now;
         (void)buzzer_start(hot ? 2200U : 1400U, 80U);

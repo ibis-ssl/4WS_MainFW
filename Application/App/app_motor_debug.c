@@ -1454,6 +1454,20 @@ steer_temperature_t app_motor_debug_temperature(uint32_t now)
     return result;
 }
 
+float app_battery_voltage(uint32_t now)
+{
+    steer_temperature_t t = app_motor_debug_temperature(now);
+    uint32_t sum_mv = 0;
+    unsigned count = 0;
+    for (unsigned b = 0; b < 2; ++b) {
+        if (t.mv[b] != UINT16_MAX) {
+            sum_mv += t.mv[b];
+            ++count;
+        }
+    }
+    return count ? (float)sum_mv / (1000U * count) : NAN;
+}
+
 bool app_motor_debug_idle(void)
 {
     return motion == MOTOR_DEBUG_OFF && user_switch_read() == USER_SWITCH_NONE;
@@ -1571,7 +1585,7 @@ static bool motion_released(user_switch_t key, uint32_t now)
     return key != running_key && (motion != MOTOR_DEBUG_INIT || key != USER_SWITCH_NONE);
 }
 
-static void process_manual(uint32_t now, const upper_input_t *input, const yaw_gyro_t *gyro)
+static void process_manual(uint32_t now, const upper_input_t *input, const yaw_gyro_t *gyro, float battery)
 {
     if (input->stop) {
         if (manual_active) { manual_reason = "STOP"; begin_stop(now); send_stops(now); }
@@ -1618,9 +1632,7 @@ static void process_manual(uint32_t now, const upper_input_t *input, const yaw_g
     last_drive_cycle = cycle;
     float dt = (float)elapsed / (float)APP_CONTROL_FREQUENCY_HZ;
     const char *reason = NULL;
-    power_board_status_t power;
-    if (!power_board_get_status(POWER_BOARD_CAN_BUS, &power) || power.battery_voltage <= 0.0f) { reason = "POWER"; }
-    else if (!manual_targets(input, dt, power.battery_voltage, gyro->rate_rad_s, now)) { reason = "ANGLE"; }
+    if (!manual_targets(input, dt, battery, gyro->rate_rad_s, now)) { reason = "ANGLE"; }
     else if (!send_steering(now) || !send_drive(now, elapsed)) { reason = "CAN_TX"; }
     if (reason != NULL) {
         manual_reason = reason;
@@ -1715,6 +1727,7 @@ void app_motor_debug_process(uint32_t now, uint8_t selected, user_switch_t key, 
         manual_armed = neutral_seen = false;
     }
     yaw_gyro_t gyro;
+    float battery = app_battery_voltage(now);
     const char *manual_block = NULL;
     bool polar = upper.source == UPPER_CM4 && upper.pad_polar;
     if ((polar ? selected > 2U : selected != MANUAL_MODE_CODE) ||
@@ -1727,7 +1740,8 @@ void app_motor_debug_process(uint32_t now, uint8_t selected, user_switch_t key, 
     } else if (upper.source == UPPER_CM4 ? (!upper.pad_polar || upper.cm4.age_ms >= MANUAL_LEASE_MS) :
                (upper.source != UPPER_RTT || upper.mode != UPPER_RTT_MANUAL || upper.rtt.age_ms >= MANUAL_LEASE_MS)) {
         manual_block = upper.source == UPPER_CM4 ? "CM4" : "RTT";
-    } else if (!power_board_battery_fresh(now) || !power_board_supply_on()) { manual_block = "POWER"; }
+    } else if (!power_board_battery_fresh(now) || !power_board_supply_on() ||
+               !(battery > 0.0f)) { manual_block = "POWER"; }
     else if (steering[0].range_step != RANGE_READ_COUNT || steering[1].range_step != RANGE_READ_COUNT ||
              (manual_active && interrupted) || !motion_ready(MOTOR_DEBUG_DRIVE, now, false)) { manual_block = "FEEDBACK"; }
     else if (!app_yaw_gyro(now, &gyro) || (manual_active && gyro.epoch != manual_origin.epoch)) {
@@ -1775,7 +1789,7 @@ void app_motor_debug_process(uint32_t now, uint8_t selected, user_switch_t key, 
     }
     if (manual_block == NULL && (manual_active || motion == MOTOR_DEBUG_OFF)) {
         manual_mode = selected;
-        process_manual(now, &upper, &gyro);
+        process_manual(now, &upper, &gyro, battery);
         return;
     }
     if (!mode_active && !network_init && !(rtt_motion && motion == MOTOR_DEBUG_INIT)) { return; }

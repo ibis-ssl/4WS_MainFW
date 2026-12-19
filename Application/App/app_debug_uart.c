@@ -258,7 +258,7 @@ static void kicker(const power_board_status_t *power, uint32_t now)
     if (power->fault_seen) { append(" Err=%4X", (unsigned)power->fault_code); }
     else { append(" Err=%4s", "--"); }
     append(" Val="); decimal(power->fault_value, true, 7, power->fault_seen ? NULL : "--");
-    bool low = power_board_battery_fresh(now) && power->battery_voltage < 22.5f;
+    bool low = app_battery_voltage(now) < 22.5f;
     bool hot = power->temperature_valid && now - power->temperature_ms < 200U &&
                (power->fet_temp > 70U || power->coil_temp[0] > 70U || power->coil_temp[1] > 70U);
     if (low || hot) { append(" \x1b[33mLo=%u Hi=%u\x1b[0m", (unsigned)low, (unsigned)hot); }
@@ -321,7 +321,8 @@ void app_debug_uart_process(uint32_t now)
     static const char *const reset[] = {"WAIT", "RDY", "FAIL"};
     motor_debug_state_t state = app_motor_debug_status();
     append("%-8s VB=", names[page]);
-    decimal(power.battery_voltage, false, 5, power_marker(power.battery_valid, now - power.battery_ms));
+    float battery = app_battery_voltage(now);
+    decimal(battery, false, 5, isfinite(battery) ? NULL : "--");
     append(" BT=%-4s F=%u ", reset[app_board_reset_status()], (unsigned)(state == MOTOR_DEBUG_FAULT));
     switch (page) {
     case MOTOR: motor(now); break;

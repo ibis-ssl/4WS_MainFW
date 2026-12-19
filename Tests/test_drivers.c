@@ -556,6 +556,7 @@ static uint8_t mock_g0_rpm;
 static uint16_t mock_all_rpm;
 static bool plant_enabled;
 static int16_t plant_rpm[4];
+static bool mock_steer_voltage;
 static float mock_battery_voltage = 24.0f;
 static void motor_ticks(unsigned int ms, uint16_t key_adc, bool c610_can2, uint8_t calibration_state)
 {
@@ -601,9 +602,18 @@ static void motor_ticks(unsigned int ms, uint16_t key_adc, bool c610_can2, uint8
                 }
             }
         }
+        if (mock_steer_voltage && mock_tick % 20U == 0U) {
+            /* 電源基板と異なる電圧を与え、走行モデルの入力を切り分ける。 */
+            uint16_t mv = (uint16_t)lroundf(mock_battery_voltage * 1000.0f);
+            for (unsigned b = 0; b < 2; ++b) {
+                inject(b, 0x290U + 2U*b, (const uint8_t[8]){0,0,0,0,mv,mv >> 8});
+                incoming[b][rx_count[b]-1].length = 6;
+            }
+        }
         if (!mock_power_silent && mock_tick % 20U == 0U) {
             uint8_t battery[8] = {0};
-            memcpy(battery, &mock_battery_voltage, sizeof(mock_battery_voltage));
+            float power_voltage = 21.0f;
+            memcpy(battery, &power_voltage, sizeof(power_voltage));
             inject(POWER_BOARD_CAN_BUS, 0x215U, battery);
         }
         if (mock_tick % 2U == 0U) { app_control_step(); }
@@ -1112,6 +1122,9 @@ static void test_oled_groups(void)
                     assert(app_motor_debug_accept_temperature(b,&f));
                 }
                 motor_ticks(300,4095,true,3);
+                assert_oled_row(2,"BAT REF 23.46 V");
+                motor_ticks(180,4095,true,3);
+                assert(fabsf(app_battery_voltage(mock_tick) - 23.4565f) < 0.00001f);
                 assert_oled_row(3,"290 S0 23.456 V");
                 motor_ticks(180,4095,true,3);
                 assert_oled_row(5,"292 S1 23.457 V");
@@ -1123,9 +1136,18 @@ static void test_oled_groups(void)
                 f.length=4;
                 assert(app_motor_debug_accept_temperature(1,&f));
                 assert(app_motor_debug_temperature(mock_tick).mv[1]==UINT16_MAX);
+                assert(app_battery_voltage(mock_tick)==23.456f);
+                f.length=6;
+                f.received_ms=mock_tick;
+                assert(app_motor_debug_accept_temperature(1,&f));
+                assert(app_battery_voltage(mock_tick+2499)==23.457f);
+                assert(isnan(app_battery_voltage(mock_tick+2500)));
+                f.length=4;
+                assert(app_motor_debug_accept_temperature(1,&f));
                 f.id=0x290; f.length=6; f.data[4]=f.data[5]=255;
                 assert(app_motor_debug_accept_temperature(0,&f));
                 assert(app_motor_debug_temperature(mock_tick).mv[0]==UINT16_MAX);
+                assert(isnan(app_battery_voltage(mock_tick)));
                 motor_ticks(180,4095,true,3);
                 assert_oled_row(3,"290 S0 N/A");
                 mock_tick += 2500;
@@ -1287,6 +1309,7 @@ extern int16_t mock_gyro_z;
 void mock_gyro_enable(void);
 static void manual_warmup(void)
 {
+    mock_steer_voltage = true;
     mock_gyro_enable();
     motor_ticks(2400, 4095, true, 3);
     yaw_gyro_t sample;
@@ -1298,6 +1321,7 @@ static void test_gyro_hold(void)
 {
     assert(app_init());
     mock_gpio_low = 2;
+    mock_steer_voltage = true;
     mock_gyro_enable();
     motor_ticks(800, 4095, true, 3);
     rtt_manual_command(0, 0, 0, 3, true);
@@ -1486,6 +1510,16 @@ static void test_rtt_manual_voltage(void)
     status = app_motor_debug_snapshot(mock_tick);
     assert(status.axes[1].drive_rpm == 16000);
     assert(status.axes[1].drive_ff_ma >= 1180 && status.axes[1].drive_ff_ma <= 1190);
+    mock_steer_voltage = false;
+    for (unsigned b = 0; b < 2; ++b) {
+        board_can_frame_t frame = {.id=0x290+2*b, .length=6, .received_ms=mock_tick-2499U,
+                                   .data={0,0,0,0,0xb8,0x56}};
+        assert(app_motor_debug_accept_temperature(b, &frame));
+    }
+    motor_ticks(2, 4095, true, 3);
+    assert(power_board_battery_fresh(mock_tick) && isnan(app_battery_voltage(mock_tick)));
+    assert(strcmp(app_motor_manual_reason(), "POWER") == 0);
+    assert(strcmp(app_motor_manual_status(), "ACTIVE") != 0);
     mock_steer_can2_invalid = true;
     motor_ticks(3, 4095, true, 3);
     assert(!app_motor_wheel_motion(mock_tick, &wheel_motion));

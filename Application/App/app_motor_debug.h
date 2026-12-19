@@ -18,6 +18,8 @@ typedef struct {
     uint8_t seen_mask, valid_mask;
 } steer_temperature_t;
 steer_temperature_t app_motor_debug_temperature(uint32_t now);
+/* 有効なステア基板の平均電圧（V）。両方とも無効ならNAN。 */
+float app_battery_voltage(uint32_t now);
 void app_motor_debug_rtt_command(const char *command, uint32_t now, uint8_t selected);
 const char *app_motor_rtt_calibration(void);
 bool app_motor_debug_idle(void);
