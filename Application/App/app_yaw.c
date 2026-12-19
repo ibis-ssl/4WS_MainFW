@@ -27,7 +27,7 @@ float app_yaw_heading_rate(float target_rad, float measured_rad, float rate_rad_
     /* 境界でP項を連続にする。目標値の変化を微分せず実測角速度で減衰させる。 */
     float proportional = copysignf(fmaxf(0.0f, fabsf(error) - deadband), error);
     float command = kp * proportional - kd * rate_rad_s;
-    float limit = fminf(1.0f, limit_rad_s);
+    float limit = fminf(10.0f, limit_rad_s);
     return fminf(limit, fmaxf(-limit, command));
 }
 

@@ -82,6 +82,9 @@ static uint8_t manual_mode;
 static float manual_yaw;
 static yaw_gyro_t manual_origin;
 static float manual_vx, manual_vy, manual_omega;
+static int32_t last_heading_mrad;
+static uint32_t heading_change_ms;
+static bool heading_moving;
 static const char *manual_reason = "NONE";
 static uint8_t init_waiting, init_observed;
 static uint8_t stop_repeats[BOARD_CAN_COUNT];
@@ -820,8 +823,15 @@ static bool reference_wheel(steer_range_t *range, manual_vec_t ref, float actual
     /* 180度刻みの候補を実舵角と比較する。奇数回の反転では駆動も反転する。 */
     int first = (int)ceilf((range->lower_mrad - angle) / 3141.592654f);
     int last = (int)floorf((range->upper_mrad - angle) / 3141.592654f);
-    for (int turn = first; turn <= last; ++turn) {
+    /* 端から5度までの超過は現在の枝だけ端に丸める。実舵が離れた後は戻さない。 */
+    for (int turn = first-1; turn <= last+1; ++turn) {
         float candidate = angle + turn * 3141.592654f;
+        if (turn < first || turn > last) {
+            float edge = limit_target(candidate, range);
+            if (fabsf(candidate-edge) > 87.2665f || fabsf(edge-previous) > 174.533f ||
+                fabsf(edge-actual*1000) > 349.066f) { continue; }
+            candidate = edge;
+        }
         float cost = fabsf(candidate - actual * 1000.0f);
         if (fabsf(candidate - previous) > 87.2665f) { cost += 87.2665f; }
         if (response < 1) {
@@ -1061,7 +1071,7 @@ static manual_vec_t arc_acceleration(manual_vec_t base, const manual_vec_t h[4],
     return (manual_vec_t){base.x+blend*(ax-base.x),base.y+blend*(ay-base.y)};
 }
 
-static bool manual_targets(const upper_input_t *input, float dt, float battery_voltage, float measured_omega, uint32_t now)
+static bool plan_targets(const upper_input_t *input, float dt, float battery_voltage, float measured_omega, uint32_t now)
 {
     float angles[WHEEL_COUNT];
     manual_vec_t headings[WHEEL_COUNT], directions[WHEEL_COUNT], force[WHEEL_COUNT];
@@ -1091,6 +1101,14 @@ static bool manual_targets(const upper_input_t *input, float dt, float battery_v
     float omega = input->manual_omega_mrad_s * 0.001f;
     if (input->manual_heading) {
         float max_omega = input->pad_polar ? input->manual_omega_limit_mrad_s * 0.001f : 1.0f;
+        /* 右スティックで目標が動く間だけ指定上限を使い、定方位の外乱補正は1 rad/sに抑える。 */
+        if (input->heading_mrad != last_heading_mrad) {
+            last_heading_mrad = input->heading_mrad;
+            heading_change_ms = now;
+            heading_moving = true;
+        }
+        if (now-heading_change_ms >= 100U) { heading_moving = false; }
+        if (!heading_moving) { max_omega = fminf(1, max_omega); }
         omega = app_yaw_heading_rate(input->heading_mrad * 0.001f, manual_yaw, measured_omega, max_omega);
     }
 
@@ -1256,6 +1274,54 @@ static bool manual_targets(const upper_input_t *input, float dt, float battery_v
             }
         }
     }
+    return true;
+}
+
+/* 操舵端での反転は全輪を同じ比率で減速してから行う。確定した舵角は整列まで保持する。 */
+static enum { TRACKING, BRAKING_EDGE, TURNING_EDGE } edge_phase;
+static float edge_target[4];
+
+static bool manual_targets(const upper_input_t *in, float dt, float voltage, float measured, uint32_t now)
+{
+    bool automatic = in->pad_polar && (!agile_active || (in->strategy <= 1 && (!in->unwind || edge_phase != TRACKING)));
+    if (!automatic) { edge_phase = TRACKING; }
+    float previous[4], rpm[4];
+    float vx = manual_vx, vy = manual_vy, omega = manual_omega;
+    for (unsigned i=0; i<4; ++i) {
+        previous[i] = steering[i/2].range[i%2].target_mrad;
+        rpm[i] = wheels[i].manual_rpm;
+    }
+    if (!plan_targets(in, dt, voltage, measured, now)) { return false; }
+    if (!automatic) { return true; }
+    float peak = 0;
+    bool slow = true, aligned = true;
+    for (unsigned i=0; i<4; ++i) {
+        steer_range_t *r = &steering[i/2].range[i%2];
+        float remaining = fminf(previous[i]-r->lower_mrad, r->upper_mrad-previous[i]);
+        if (edge_phase == TRACKING && remaining < 349.066f &&
+            fabsf(r->target_mrad-previous[i]) > 1570.797f) {
+            for (unsigned j=0; j<4; ++j) { edge_target[j] = steering[j/2].range[j%2].target_mrad; }
+            edge_phase = BRAKING_EDGE;
+        }
+        peak = fmaxf(peak, fabsf(rpm[i]));
+        if (wheels[i].rpm_unconfirmed || abs(wheels[i].feedback.rpm) > 175) { slow = false; }
+    }
+    if (edge_phase == TRACKING) { return true; }
+    float brake = fminf(6, manual_brake_ratio*in->manual_accel_mm_s2*.001f);
+    float scale = peak > 0 ? fmaxf(0, 1-brake*dt*rpm_per_mps/peak) : 0;
+    if (scale == 0 && slow) { edge_phase = TURNING_EDGE; }
+    manual_vx = vx*scale;
+    manual_vy = vy*scale;
+    manual_omega = omega*scale;
+    plan_gate = plan_linear = 0;
+    for (unsigned i=0; i<4; ++i) {
+        steering_t *board = &steering[i/2];
+        board->range[i%2].target_mrad = edge_phase == TURNING_EDGE ? edge_target[i] : previous[i];
+        if (fabsf(edge_target[i]-board->axes[i%2].angle_mrad) > 174.533f) { aligned = false; }
+        wheels[i].manual_rpm = rpm[i]*scale;
+        wheels[i].manual_ff = wheels[i].integral = 0;
+    }
+    if (edge_phase == TURNING_EDGE && aligned) { edge_phase = TRACKING; }
     return true;
 }
 
@@ -1486,6 +1552,9 @@ static void process_manual(uint32_t now, const upper_input_t *input, const yaw_g
         manual_reason = "NONE";
         manual_origin = *gyro;
         manual_yaw = 0.0f;
+        edge_phase = TRACKING;
+        heading_moving = false;
+        last_heading_mrad = 0;
         memset(&arc,0,sizeof arc);
         plan_gate = plan_linear = 0;
         manual_vx = manual_vy = manual_omega = 0.0f;

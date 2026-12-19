@@ -1935,7 +1935,9 @@ static void test_yaw(void)
     assert(fabsf(app_yaw_heading_rate(0, 0, 0.5f, 2) + 0.1f) < 1e-6f);
     assert(fabsf(app_yaw_heading_rate(1.1f*deg, 0, 0, 2) - 4*0.8f*deg) < 1e-5f);
     assert(fabsf(app_yaw_heading_rate(-179*deg, 179*deg, 0, 2) - 4*1.7f*deg) < 1e-5f);
-    assert(app_yaw_heading_rate(1, 0, 0, 2) == 1);
+    assert(app_yaw_heading_rate(1, 0, 0, 2) == 2);
+    assert(app_yaw_heading_rate(-1, 0, 0, 2) == -2);
+    assert(app_yaw_heading_rate(3, 0, 0, 10) == 10);
     assert(app_yaw_heading_rate(-1, 0, 0, 0.4f) == -0.4f);
     imu_status_t imu = {.valid = true, .gyro_z_calibrated = true};
     uint8_t cmd[64] = {[0] = 0xfe, [22] = 9, [23] = 3, [24] = 0x7f, [25] = 0xff};
