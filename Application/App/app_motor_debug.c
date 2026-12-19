@@ -33,6 +33,7 @@ typedef struct {
     c610_feedback_t feedback;
     uint32_t received_ms, interval_ms;
     uint8_t samples;
+    bool rpm_unconfirmed;
     float filtered_rpm;
     float integral;
     float prev_rpm, prev_derivative;
@@ -278,6 +279,14 @@ bool app_motor_debug_accept(board_can_bus_t bus, const board_can_frame_t *frame)
             }
             interrupted = true;
         }
+        /* ゼロ交差で上位バイトだけがずれた形の単発値を保留する。
+         * 256 rpmなら1 msで約35カウント動く。停止判定と受信時刻は更新しない。 */
+        int delta = abs((int)feedback.angle - wheel->feedback.angle);
+        bool suspect = continuous && !wheel->rpm_unconfirmed && at - wheel->received_ms <= 2U &&
+            abs(wheel->feedback.rpm) <= 16 && abs(abs(feedback.rpm) - 256) <= 16 &&
+            (delta <= 8 || delta >= 8192 - 8);
+        wheel->rpm_unconfirmed = suspect;
+        if (suspect) { return true; }
         wheel->feedback = feedback;
         wheel->interval_ms = continuous ? at - wheel->received_ms : UINT32_MAX;
         wheel->received_ms = at;
@@ -362,7 +371,7 @@ static void send_stops(uint32_t now)
 
 static bool wheel_stopped(const wheel_t *wheel, uint32_t now)
 {
-    return wheel->samples >= 3U && fresh(now, wheel->received_ms, DRIVE_TIMEOUT_MS) &&
+    return !wheel->rpm_unconfirmed && wheel->samples >= 3U && fresh(now, wheel->received_ms, DRIVE_TIMEOUT_MS) &&
         abs(wheel->feedback.rpm) <= STOPPED_RPM && fabsf(wheel->filtered_rpm) <= STOPPED_RPM;
 }
 
@@ -822,7 +831,7 @@ static bool agile_targets(const upper_input_t *in, const manual_vec_t h[4], cons
         hypotf(manual_vx, manual_vy) < 0.01f && fabsf(manual_omega) < 0.05f &&
         fabsf(manual_omega + alpha*dt) < 0.05f;
     for (unsigned i = 0; i < 4; ++i) {
-        if (fabsf((float)wheels[i].feedback.rpm) > 175) { unwind = false; }
+        if (wheels[i].rpm_unconfirmed || fabsf((float)wheels[i].feedback.rpm) > 175) { unwind = false; }
     }
     if (unwind) { response = 0; }
     float g = in->agility / 255.0f, yaw = 1.0f + in->yaw_priority / 255.0f;

@@ -19,7 +19,7 @@ def fd_us(payload, data_mbps):
 
 
 def estimate(profile, rate, command_hz, feedback_hz, groups, power_fps,
-             mouse_hz, calibration_bytes, configuration_fps):
+             mouse_hz, calibration_bytes, configuration_fps, temperature_retries=0):
     fd_rate = {'fd_1m': 1, 'fd_2m': 2, 'fd_4m': 4, 'fd_2m_velocity': 2}.get(profile)
     c610 = (2 * feedback_hz + groups * command_hz) * classic_us(8)
     if fd_rate:
@@ -30,7 +30,7 @@ def estimate(profile, rate, command_hz, feedback_hz, groups, power_fps,
     elif profile == 'classic16_pair':
         # 指令は両上限込み2軸8byte。基板制御2byte/10Hz、温度4byte/1Hz、初期校正8byte/199ms。
         steering = rate * 2 * classic_us(8)
-        periodic = 10 * classic_us(2) + classic_us(4) + (1000 / 199) * classic_us(8)
+        periodic = 10 * classic_us(2) + (1 + temperature_retries) * classic_us(4) + (1000 / 199) * classic_us(8)
         calibration = 2 * math.ceil(calibration_bytes / 4) * classic_us(8)
     else:
         # 既存案は指令/電流が各4byte、角度+速度が8byte。packedは角度+電流8byte。
@@ -47,6 +47,7 @@ def estimate(profile, rate, command_hz, feedback_hz, groups, power_fps,
                 c610_feedback_hz=feedback_hz, c610_groups=groups,
                 c610_percent=round(c610 / 10000, 4),
                 steering_percent=round(steering / 10000, 4),
+                temperature_retry_us_per_s=temperature_retries * classic_us(4) if profile == 'classic16_pair' else 0,
                 periodic_percent=round(periodic / 10000, 4),
                 calibration_percent=round(calibration / 10000, 4),
                 configuration_percent=round(configuration / 10000, 4),
@@ -63,6 +64,8 @@ def main():
     parser.add_argument('--c610-command-hz', type=int, default=500)
     parser.add_argument('--c610-feedback-hz', type=int, default=1000)
     parser.add_argument('--c610-command-groups', type=int, choices=(1, 2), default=1)
+    parser.add_argument('--temperature-retries', type=int, choices=(0, 1, 2), default=0,
+                        help='classic16_pair の各バスで1秒あたりに予算化する温度再送数')
     parser.add_argument('--power-fps', type=int, default=90)
     parser.add_argument('--mouse-hz', type=int, default=1000)
     parser.add_argument('--calibration-bytes-per-axis', type=int, default=0,
@@ -74,7 +77,7 @@ def main():
         parser.error('rates and byte counts must be nonnegative')
     rows = [estimate(profile, rate, args.c610_command_hz, args.c610_feedback_hz,
                      args.c610_command_groups, args.power_fps, args.mouse_hz,
-                     args.calibration_bytes_per_axis, args.configuration_fps)
+                     args.calibration_bytes_per_axis, args.configuration_fps, args.temperature_retries)
             for profile in ('classic16_pair', 'classic_separate', 'classic_packed', 'fd_1m', 'fd_2m',
                             'fd_4m', 'fd_2m_velocity') for rate in (100, 250, 500)]
     if args.csv:

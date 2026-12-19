@@ -816,6 +816,20 @@ static void test_steer_update(void)
     motor_ticks(700, 4095, true, 3);
     assert(app_board_reset_status() == BOARD_RESET_READY);
 
+    /* ID 3の静止中の符号境界、連続回転、角度変化と欠測後の再開。 */
+    board_can_frame_t rpm = {.id = 0x203, .length = 8, .received_ms = mock_tick};
+    const int values[] = {0, 248, -4, -256, -256, 0, 252, 0, 256};
+    const int angles[] = {8191, 0, 1, 0, 0, 0, 35, 35, 35};
+    const int expected[] = {0, 0, -4, -4, -256, 0, 252, 0, 256};
+    for (unsigned i=0; i<sizeof(values)/sizeof(values[0]); ++i) {
+        rpm.received_ms += i == 8 ? 51U : 1U;
+        rpm.data[0] = angles[i] >> 8; rpm.data[1] = angles[i];
+        rpm.data[2] = (uint16_t)values[i] >> 8; rpm.data[3] = values[i];
+        assert(app_motor_debug_accept(BOARD_CAN_2, &rpm));
+        motor_debug_axis_status_t a = app_motor_debug_snapshot(rpm.received_ms).axes[2];
+        assert(a.drive_rpm == expected[i] && a.drive_age_ms == (i == 1 || i == 3));
+    }
+    mock_tick = rpm.received_ms;
     /* g0は正温、g1は負温、g2は無効、g3は0℃。 */
     inject(0, 0x290U, (const uint8_t[8]){125, 0, 0xF1, 0xFF});
     incoming[0][0].length = 4;
