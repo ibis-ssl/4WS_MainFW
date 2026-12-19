@@ -84,6 +84,9 @@ static uint8_t manual_mode;
 static float manual_yaw;
 static yaw_gyro_t manual_origin;
 static float manual_vx, manual_vy, manual_omega;
+/* 反転完了時に残った最大偏差から再加速の初期制限を決める。 */
+static float edge_reduction;
+static uint32_t edge_release_ms;
 static int32_t last_heading_mrad;
 static uint32_t heading_change_ms;
 static bool heading_moving;
@@ -1245,6 +1248,20 @@ static bool plan_targets(const upper_input_t *input, float dt, float battery_vol
         ay = planned.y;
     }
     float alpha = clamp((omega - manual_omega) / dt, input->manual_heading ? manual_heading_accel : manual_rate_accel);
+    /* 現在の指令から求めた加速だけを100 msで戻す。制動と停止は弱めない。 */
+    if (edge_reduction > 0) {
+        uint32_t elapsed = now - edge_release_ms;
+        if (elapsed >= 100U) { edge_reduction = 0; }
+        else {
+            float gain = 1 - edge_reduction*(1 - elapsed*.01f);
+            if (!braking && ax*manual_vx + ay*manual_vy >= 0) {
+                ax *= gain;
+                ay *= gain;
+                curve *= gain;
+            }
+            if (alpha*manual_omega >= 0) { alpha *= gain; }
+        }
+    }
     for (unsigned int i = 0; i < WHEEL_COUNT; ++i) {
         manual_vec_t trial = manual_wheel_velocity(manual_vx + (ax - rotation_x) * dt,
             manual_vy + (ay - rotation_y) * dt, manual_omega + alpha * dt, i);
@@ -1302,7 +1319,7 @@ static float edge_target[4];
 static bool manual_targets(const upper_input_t *in, float dt, float voltage, float measured, uint32_t now)
 {
     bool automatic = in->pad_polar && (!agile_active || (in->strategy <= 1 && (!in->unwind || edge_phase != TRACKING)));
-    if (!automatic) { edge_phase = TRACKING; }
+    if (!automatic) { edge_phase = TRACKING; edge_reduction = 0; }
     float previous[4], rpm[4];
     float vx = manual_vx, vy = manual_vy, omega = manual_omega;
     for (unsigned i=0; i<4; ++i) {
@@ -1312,13 +1329,15 @@ static bool manual_targets(const upper_input_t *in, float dt, float voltage, flo
     if (!plan_targets(in, dt, voltage, measured, now)) { return false; }
     if (!automatic) { return true; }
     float peak = 0;
-    bool slow = true, aligned = true;
+    bool slow = true;
+    float max_error = 0;
     for (unsigned i=0; i<4; ++i) {
         steer_range_t *r = &steering[i/2].range[i%2];
         float remaining = fminf(previous[i]-r->lower_mrad, r->upper_mrad-previous[i]);
         if (edge_phase == TRACKING && remaining < 349.066f &&
             fabsf(r->target_mrad-previous[i]) > 1570.797f) {
-            for (unsigned j=0; j<4; ++j) { edge_target[j] = steering[j/2].range[j%2].target_mrad; }
+            /* 再開判定はCANで送る整数mradの目標と同じ値を使う。 */
+            for (unsigned j=0; j<4; ++j) { edge_target[j] = roundf(steering[j/2].range[j%2].target_mrad); }
             edge_phase = BRAKING_EDGE;
         }
         peak = fmaxf(peak, fabsf(rpm[i]));
@@ -1335,11 +1354,17 @@ static bool manual_targets(const upper_input_t *in, float dt, float voltage, flo
     for (unsigned i=0; i<4; ++i) {
         steering_t *board = &steering[i/2];
         board->range[i%2].target_mrad = edge_phase == TURNING_EDGE ? edge_target[i] : previous[i];
-        if (fabsf(edge_target[i]-board->axes[i%2].angle_mrad) > 174.533f) { aligned = false; }
+        max_error = fmaxf(max_error, fabsf(edge_target[i]-board->axes[i%2].angle_mrad));
         wheels[i].manual_rpm = rpm[i]*scale;
         wheels[i].manual_ff = wheels[i].integral = 0;
     }
-    if (edge_phase == TURNING_EDGE && aligned) { edge_phase = TRACKING; }
+    /* 全軸15度以内で次周期から再計画。10度以内は通常加速、15度で30%から開始。 */
+    const float full_mrad = 174.532925f, resume_mrad = 261.799388f;
+    if (edge_phase == TURNING_EDGE && max_error <= resume_mrad) {
+        edge_reduction = .7f*fmaxf(0, max_error-full_mrad)/(resume_mrad-full_mrad);
+        edge_release_ms = now;
+        edge_phase = TRACKING;
+    }
     return true;
 }
 
@@ -1574,6 +1599,7 @@ static void process_manual(uint32_t now, const upper_input_t *input, const yaw_g
         manual_origin = *gyro;
         manual_yaw = 0.0f;
         edge_phase = TRACKING;
+        edge_reduction = 0;
         heading_moving = false;
         last_heading_mrad = 0;
         memset(&arc,0,sizeof arc);
