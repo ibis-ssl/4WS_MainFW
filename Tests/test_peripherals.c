@@ -26,9 +26,9 @@ static unsigned int imu_fifo_bytes;
 static uint8_t display_ram[8][132];
 static bool spi_fail, i2c_fail, corrupt_config, cs_high = true;
 static unsigned int spi_writes, i2c_calls;
-/* App周期試験ではLEDの実端子を再現せず、出力呼出しだけを受理する。 */
+bool mock_led[BOARD_GPIO_LED_COUNT];
 bool board_gpio_write_led_level(board_gpio_led_t led, bool high)
-{ (void)high; assert((unsigned int)led < BOARD_GPIO_LED_COUNT); return true; }
+{ assert((unsigned int)led < BOARD_GPIO_LED_COUNT); mock_led[led] = high; return true; }
 uint32_t mock_gpio_low;
 /* App試験では入力ごとに閉成を指定する。 */
 bool board_gpio_read_input(board_gpio_input_t input, bool *high)

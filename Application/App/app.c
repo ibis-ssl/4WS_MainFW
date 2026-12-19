@@ -24,33 +24,8 @@
 #include "App/app_oled_pages.h"
 #include "App/app_upper_input.h"
 #include "App/app_cm4_uart.h"
-#include "Board/board_gpio.h"
+#include "App/app_led.h"
 
-static uint32_t led_sequence_ms;
-static unsigned int led_sequence_index;
-static void set_led_sequence(board_gpio_led_t led, bool on)
-{
-    bool active_high = (APP_LED_SEQUENCE_ACTIVE_HIGH_MASK & (1U << (unsigned int)led)) != 0U;
-    (void)board_gpio_write_led_level(led, on == active_high);
-}
-static void led_sequence_begin(void)
-{
-    for (unsigned int i = 0; i < BOARD_GPIO_LED_COUNT; ++i) { set_led_sequence((board_gpio_led_t)i, false); }
-    led_sequence_index = 0;
-    led_sequence_ms = board_millis();
-    set_led_sequence(BOARD_GPIO_LED_0, true);
-}
-static void led_sequence_process(void)
-{
-    /* mainで時刻を判定し、センサー取得と制御IRQを止めずに1個ずつ切り替える。
-     * mainが遅れた場合も次のLEDを200 ms確保し、連続切替で見えなくしない。 */
-    uint32_t now = board_millis();
-    if ((uint32_t)(now - led_sequence_ms) < APP_LED_SEQUENCE_DURATION_MS) { return; }
-    set_led_sequence((board_gpio_led_t)led_sequence_index, false);
-    led_sequence_index = (led_sequence_index + 1U) % BOARD_GPIO_LED_COUNT;
-    led_sequence_ms = now;
-    set_led_sequence((board_gpio_led_t)led_sequence_index, true);
-}
 bool app_init(void)
 {
     board_debug_rtt_init();
@@ -65,7 +40,7 @@ bool app_init(void)
     app_oled_pages_init();
     app_upper_input_init();
     if (!app_cm4_uart_init(now)) { return false; }
-    led_sequence_begin();
+    app_led_init(now);
     app_monitor_init();
     if (!board_control_timer_start(APP_CONTROL_FREQUENCY_HZ, app_control_step)) { return false; }
     /* 起動通知だけを鳴らし、mainの時間管理で100 ms後にLowへ戻す。 */
@@ -73,7 +48,6 @@ bool app_init(void)
 }
 void app_process(void)
 {
-    led_sequence_process();
     board_debug_uart_process();
     board_can_process();
     buzzer_process();
@@ -113,6 +87,7 @@ void app_process(void)
     app_power_update_process(now);
     app_steer_update_process(now);
     app_cm4_uart_feedback(now, app_steer_update_locked() || app_power_update_locked());
+    app_led_process(now);
     app_oled_pages_process(now, mode, pressed);
     /* 更新応答の回収を優先し、同期I2C転送をFlash書込み中に挟まない。 */
     if (app_steer_update_status().state == STEER_UPDATE_RUNNING || app_power_update_quiet()) { return; }

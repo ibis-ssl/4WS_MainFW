@@ -3,7 +3,7 @@
 #include <string.h>
 #include <math.h>
 
-enum { STEER_INIT = 0x10, PAD_POLAR = 0x20, SOURCE_TIMEOUT_MS = 250, RATE_BUCKET_MS = 100, RATE_BUCKETS = 10 };
+enum { STEER_INIT = 0x10, PAD_POLAR = 0x20, RATE_BUCKET_MS = 100, RATE_BUCKETS = 10 };
 typedef struct {
     uint32_t at, count;
 } rate_bucket_t;
@@ -24,7 +24,7 @@ void app_upper_input_init(void)
 
 static bool fresh(const input_t *input, uint32_t now)
 {
-    return input->seen && now - input->at < SOURCE_TIMEOUT_MS;
+    return input->seen && now - input->at < UPPER_SOURCE_TIMEOUT_MS;
 }
 
 static uint16_t be16(const uint8_t *data)

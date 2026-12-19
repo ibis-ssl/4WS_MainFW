@@ -4,6 +4,7 @@
  */
 #include "stm32g4xx_hal.h"
 #include "Board/board_can.h"
+#include "Board/board_gpio.h"
 #include "Board/board_debug_uart.h"
 #include "Board/board_debug_rtt.h"
 #include "Board/board_user_adc.h"
@@ -2019,6 +2020,45 @@ static void test_yaw(void)
     assert(isnan(app_yaw_deg(204)));
 }
 
+static void test_led(void)
+{
+    extern bool mock_led[BOARD_GPIO_LED_COUNT];
+    assert(app_init());
+    motor_ticks(10, 4095, true, 3);
+    assert(mock_led[BOARD_GPIO_LED_B] && !mock_led[BOARD_GPIO_LED_G]);
+    assert(!mock_led[BOARD_GPIO_LED_0] && !mock_led[BOARD_GPIO_LED_1]);
+    motor_ticks(989, 4095, true, 3);
+    assert(app_board_reset_status() == BOARD_RESET_READY);
+    uint8_t command[CM4_UART_COMMAND_SIZE] = {[0]=0xfe, [1]=42, [22]=8, [23]=3,
+        [24]=0x7f, [25]=0xff, [26]=0x7f, [27]=0xff};
+    cm4_checksum(command);
+    cm4_inject(command, sizeof(command));
+    for (unsigned i = 0; i < 1000; ++i) {
+        motor_ticks(1, 4095, true, 3);
+        assert(mock_led[BOARD_GPIO_LED_0] == (i < 250));
+        assert(mock_led[BOARD_GPIO_LED_1] == (i < 250));
+        assert(mock_led[BOARD_GPIO_LED_2] == (i < 250));
+        assert(mock_led[BOARD_GPIO_LED_3] == (i < 250));
+        assert(mock_led[BOARD_GPIO_LED_G] == (i < 250));
+        assert(!mock_led[BOARD_GPIO_LED_R] && !mock_led[BOARD_GPIO_LED_B]);
+    }
+    mock_power_silent = true;
+    motor_ticks(1000, 4095, false, 3);
+    assert(!mock_led[BOARD_GPIO_LED_0]);
+    for (unsigned i = 0; i < 1000; ++i) {
+        if (i % 100 == 0) { cm4_inject((const uint8_t[]){7}, 1); }
+        motor_ticks(1, 4095, false, 3);
+        assert(mock_led[BOARD_GPIO_LED_0] == (i % 200 < 100));
+        assert(mock_led[BOARD_GPIO_LED_2] == (i % 200 < 100));
+        assert(!mock_led[BOARD_GPIO_LED_3]);
+    }
+    app_motor_debug_latch_fault();
+    motor_ticks(1, 4095, true, 3);
+    assert(mock_led[BOARD_GPIO_LED_R] && !mock_led[BOARD_GPIO_LED_G]);
+    motor_ticks(100, 4095, true, 3);
+    assert(!mock_led[BOARD_GPIO_LED_R]);
+}
+
 static void test_cm4_uart(void)
 {
     assert(app_init());
@@ -2265,6 +2305,7 @@ int main(int argc, char **argv)
     if (argc>2 && strcmp(argv[1],"arc")==0) { test_arc(false,atoi(argv[2]),5,153); puts("PASS: arc"); return 0; }
     void test_peripherals(void);
     if (argc>1 && strcmp(argv[1],"peripherals")==0) { test_peripherals(); return 0; }
+    if (argc>1 && strcmp(argv[1],"led")==0) { test_led(); puts("PASS: LED"); return 0; }
     if (argc>1 && strcmp(argv[1],"app")==0) { test_app_periodic(); puts("PASS: 500 Hz ISR and 10 Hz main logging"); return 0; }
     if (argc>1 && strcmp(argv[1],"motor")==0) { test_motor_debug(); puts("PASS: Atlas/C610 motor debug, bus routing and stops"); return 0; }
     if (argc>1 && strcmp(argv[1],"boot")==0) { test_startup_reset_failure(); puts("PASS: startup reset timeout, offset fallback and interlock"); return 0; }

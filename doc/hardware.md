@@ -18,7 +18,7 @@
 
 ## ドライバ実装状況
 
-`Application/Board/board_gpio.c/.h`にDIP_0～3、SW_90、SW_1、SW_2、IMU_FSYNCの生レベル取得と、LED_0～3・LED_R/G/Bの端子レベル設定を実装しています。生成された`main.h`のピン定義を利用し、入力はHigh/Low、出力はHigh/Low指定として扱います。LED APIはAppのLED循環表示から使用し、ユーザー指定により全LEDをHigh点灯として扱います。SWとDIPの回路上の極性は下記に記録しますが、APIは押下や選択値への変換を行いません。IMU_FSYNCの有効極性と各入力の用途は未確定です。
+`Application/Board/board_gpio.c/.h`にDIP_0～3、SW_90、SW_1、SW_2、IMU_FSYNCの生レベル取得と、LED_0～3・LED_R/G/Bの端子レベル設定を実装しています。生成された`main.h`のピン定義を利用し、入力はHigh/Low、出力はHigh/Low指定として扱います。LED APIはAppの[通信と動作状態の表示](drivers.md#ledの状態表示)から使用し、ユーザー指定により全LEDをHigh点灯として扱います。SWとDIPの回路上の極性は下記に記録しますが、APIは押下や選択値への変換を行いません。IMU_FSYNCの有効極性と各入力の用途は未確定です。
 
 Classic CAN、旧電源基板、UART4デバッグ、ブザー、U_BTN取得・判定を実装済みです。2026-10-08の接続情報に基づき、Orion CAN受信解析、SPI1のICM-20602取得、I2C1のSH1106表示を追加しました。Atlas/C610のCAN配線と操作は[結合手順](atlas_bringup.md)、CM4 SPIの現状は[通信仕様](overview.md#通信仕様と実装状況)、実機試験の結果は[検証記録](records/README.md)を参照してください。
 

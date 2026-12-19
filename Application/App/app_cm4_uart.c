@@ -16,10 +16,17 @@ enum { FEEDBACK_PERIOD_MS = 8, POWER_TELEMETRY_MAX_AGE_MS = 200 };
 _Static_assert((int)CM4_UART_COMMAND_BODY_SIZE == (int)UPPER_PACKET_SIZE, "command payload sizes differ");
 static cm4_uart_rx_t rx;
 static uint8_t check_counter, tx_sequence;
-static uint32_t feedback_at;
+static uint32_t feedback_at, last_rx;
+static bool received;
+
+bool app_cm4_uart_recent_rx(uint32_t now)
+{
+    return received && now - last_rx < UPPER_SOURCE_TIMEOUT_MS;
+}
 
 bool app_cm4_uart_init(uint32_t now)
 {
+    received = false;
     rx.used = check_counter = tx_sequence = 0;
     feedback_at = now;
     return board_cm4_uart_init();
@@ -31,6 +38,7 @@ void app_cm4_uart_receive(uint32_t now)
     uint8_t bytes[256];
     bool discontinuity;
     size_t count = board_cm4_uart_read(bytes, sizeof(bytes), &discontinuity);
+    if (count != 0U) { received = true; last_rx = now; }
     if (discontinuity) { rx.used = 0; }
     for (size_t i = 0; i < count; ++i) {
         if (cm4_uart_rx_byte(&rx, bytes[i]) &&
