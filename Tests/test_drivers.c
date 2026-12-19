@@ -856,6 +856,21 @@ static void test_steer_update(void)
     const uint32_t expected_crc = 0x1269ABD7U;
     motor_ticks(1, 4095, true, 3);
     unsigned int can2_before = can_sent_count[1];
+    /* 同じRAMを両方向に再利用し、別対象の開始・書込み拒否後も受信済みデータが残る。 */
+    const uint8_t marker[4] = {0xDE,0xAD,0xBE,0xEF};
+    assert(!app_steer_update_begin(1, 0x18001U, 0, mock_tick));
+    assert(app_steer_update_begin(1, 0x18000U, 0, mock_tick));
+    assert(app_steer_update_stage(0, image_bytes, 4, mock_tick));
+    assert(!app_power_update_begin(0x408U, 0, 1, mock_tick));
+    assert(!app_power_update_stage(0, marker, 4, mock_tick));
+    assert(app_steer_update_stage(0, image_bytes, 4, mock_tick));
+    assert(app_steer_update_abort());
+    assert(app_power_update_begin(0x408U, 0, 1, mock_tick));
+    assert(app_power_update_stage(0, marker, 4, mock_tick));
+    assert(!app_steer_update_begin(1, sizeof(image_bytes), 0, mock_tick));
+    assert(!app_steer_update_stage(0, image_bytes, 4, mock_tick));
+    assert(app_power_update_stage(0, marker, 4, mock_tick));
+    assert(app_power_update_abort());
     assert(app_steer_update_begin(1, sizeof(image_bytes), 0, mock_tick));
     for (unsigned int at = 0; at < sizeof(image_bytes); at += 256U) {
         unsigned int count = at == 512U ? 9U : 256U;
@@ -884,6 +899,7 @@ static void test_steer_update(void)
     motor_ticks(1, 4095, true, 3);
     assert(strcmp(rtt_output, "OK fw\n") == 0);
     assert(app_steer_update_locked() && !app_steer_update_abort());
+    assert(!app_power_update_begin(0x408U, 0, 1, mock_tick));
     unsigned int received = 0, frame_index = 0, blocks = 0;
     const unsigned int power_before = can_sent_count[1];
     unsigned int lost_open_replies = 5U;
@@ -1911,6 +1927,7 @@ static void test_power_firmware(void)
     unsigned int cursor = can_sent_count[1];
     assert(app_power_update_begin(sizeof(image), crc, 0x12345678U, mock_tick));
     assert(app_power_update_stage(0, image, 896, mock_tick) && app_power_update_commit(mock_tick));
+    assert(!app_steer_update_begin(1, 0x18000U, 0, mock_tick));
     for (unsigned int t = 0; t < 3000 && app_power_update_locked(); ++t) {
         mock_tick++;
         can_free[0] = can_free[1] = 3;

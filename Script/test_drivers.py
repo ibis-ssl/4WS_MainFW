@@ -21,6 +21,7 @@ sources = [
     'Application/App/app_motor_debug.c', 'Application/Protocol/atlas_motor_packet.c',
     'Application/App/app_board_reset.c',
     'Application/App/app_host_rtt.c', 'Application/App/app_steer_update.c',
+    'Application/App/app_update_buffer.c',
     'Application/App/app_power_features.c', 'Application/App/app_power_update.c',
     'Tests/test_peripherals.c', 'Application/App/app_monitor.c', 'Application/App/app_yaw.c',
     'Application/App/app_oled_pages.c', 'Application/App/app_oled_rx.c', 'Application/App/app_upper_input.c',

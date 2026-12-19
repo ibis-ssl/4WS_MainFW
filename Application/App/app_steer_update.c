@@ -1,5 +1,6 @@
 /* ステアV3ブートの停止待ち更新。全イメージの検証後にだけ対象へ書込みを開始する。 */
 #include "App/app_steer_update.h"
+#include "App/app_update_buffer.h"
 #include "App/app_board_reset.h"
 #include "App/app_motor_debug.h"
 #include "App/app_power_features.h"
@@ -8,7 +9,7 @@
 #include <string.h>
 
 enum {
-    CAPACITY = 0x18000, APP_ADDRESS = 0x08004000, TAG_OFFSET = 0x200,
+    CAPACITY = STEER_IMAGE_CAPACITY, APP_ADDRESS = 0x08004000, TAG_OFFSET = 0x200,
     HARDWARE = 0x34444344, FORMAT = 3, DATA_FRAMES = 43,
     U_ENTER = 1, U_INFO = 2, U_SIZE = 3, U_CRC = 4, U_HARDWARE = 5, U_TARGET = 6,
     U_BEGIN = 0x10, U_BLOCK = 0x11, U_WRITE = 0x12, U_FINISH = 0x13, U_REBOOT = 0x14, U_DATA = 0x20,
@@ -24,7 +25,7 @@ typedef enum {
     REBOOT_APP, FIND_NEW_APP, VERIFY_NEW_APP
 } update_step_t;
 
-static uint8_t image[CAPACITY];
+static uint8_t *const image = app_update_buffer.steer;
 static steer_update_status_t state;
 static uint32_t stage_crc, block_crc, touched_at, request_at;
 static uint8_t offset, data_index, attempts, sequence, output_stopped;

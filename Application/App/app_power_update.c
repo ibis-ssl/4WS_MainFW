@@ -1,5 +1,6 @@
 /* 電源ノード100のOFWブートを駆動する。受信した停止状態を確認してから更新へ移行する。 */
 #include "App/app_power_update.h"
+#include "App/app_update_buffer.h"
 #include "App/app_board_reset.h"
 #include "App/app_motor_debug.h"
 #include "App/app_power_features.h"
@@ -14,7 +15,7 @@ enum { NODE = 100, CONTROL_ID = 0x610, REPLY_ID = 0x6b4, VERSION_ID = 0x611,
 typedef enum { WAIT_OFF, IDENTIFY, ENTER, WAIT_BOOT, BEGIN_FLASH, IMAGE_CRC, OPEN_BLOCK, SEND_DATA,
                CLOSE_BLOCK, CHECK_OFFSET, FINAL, RESTART, CHECK_APP } step_t;
 static power_update_status_t status;
-static uint8_t block[POWER_UPDATE_BLOCK_SIZE];
+static uint8_t *const block = app_update_buffer.power;
 static uint32_t last_host, sent_ms, rolling_crc, block_crc, version_build, version_crc;
 static uint8_t session, token, retries, block_retries, frame_index, safe_off_samples;
 static bool awaiting, boot_entered, version_seen, verified_version, application_alive;
