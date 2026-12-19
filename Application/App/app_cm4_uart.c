@@ -11,6 +11,7 @@
 #include "Device/power_board.h"
 #include "Protocol/cm4_uart_packet.h"
 #include <math.h>
+#include <string.h>
 
 enum { FEEDBACK_PERIOD_MS = 8, POWER_TELEMETRY_MAX_AGE_MS = 200 };
 _Static_assert((int)CM4_UART_COMMAND_BODY_SIZE == (int)UPPER_PACKET_SIZE, "command payload sizes differ");
@@ -106,7 +107,14 @@ void app_cm4_uart_feedback(uint32_t now, bool maintenance)
     app_power_test_status_t test = app_power_features_status(now);
     feedback.ball_present = test.ball_fresh && test.ball_present;
     app_mouse_status_t mouse;
-    if (app_power_features_mouse(now, &mouse)) { feedback.mouse_quality = (float)mouse.quality; }
+    for (unsigned i=0; i<4; ++i) { feedback.mouse[i] = NAN; }
+    if (app_power_features_mouse(now, &mouse)) {
+        feedback.mouse_quality = (float)mouse.quality;
+        if (mouse.odom_valid) {
+            memcpy(feedback.mouse, mouse.odom, sizeof mouse.odom);
+            memcpy(feedback.mouse+2, mouse.step, sizeof mouse.step);
+        }
+    }
 
     motor_debug_status_t motor = app_motor_debug_snapshot(now);
     feedback.relative_deg = app_motor_manual_yaw_mrad() * 0.05729578f;
@@ -125,12 +133,14 @@ void app_cm4_uart_feedback(uint32_t now, bool maintenance)
             feedback.steer_c[i] = (uint8_t)fminf(255.0f, temperature.decic[i] / 10.0f);
         }
     }
-    uint8_t frame[CM4_UART_FEEDBACK_SIZE + CM4_UART_STATUS_SIZE + CM4_UART_DIAG_SIZE + CM4_UART_RANGE_SIZE];
+    uint8_t batch[CM4_UART_MOTION_SIZE + CM4_UART_FEEDBACK_SIZE + CM4_UART_STATUS_SIZE +
+                  CM4_UART_DIAG_SIZE + CM4_UART_RANGE_SIZE] = {0};
+    uint8_t *frame = batch + CM4_UART_MOTION_SIZE;
     uint8_t next_sequence = (uint8_t)(tx_sequence + 1U);
     cm4_uart_encode_feedback(frame, &feedback, check_counter, next_sequence);
     cm4_uart_encode_status(frame + CM4_UART_FEEDBACK_SIZE, next_sequence, (uint8_t)app_motor_j13_state(), check_counter);
     control_diag(frame + CM4_UART_FEEDBACK_SIZE + CM4_UART_STATUS_SIZE, &motor, next_sequence);
-    uint8_t *bounds = frame + sizeof(frame) - CM4_UART_RANGE_SIZE;
+    uint8_t *bounds = batch + sizeof(batch) - CM4_UART_RANGE_SIZE;
     bounds[6] = bounds[7] = 0;
     for (unsigned i = 0; i < 4; ++i) {
         const motor_debug_axis_status_t *axis = &motor.axes[i];
@@ -140,5 +150,31 @@ void app_cm4_uart_feedback(uint32_t now, bool maintenance)
         diag_word(bounds+10+4*i, valid ? axis->steer_upper_mrad : INT16_MIN);
     }
     cm4_uart_finish_range(bounds, next_sequence, check_counter);
-    if (board_cm4_uart_write(frame, sizeof(frame))) { tx_sequence = next_sequence; }
+    /* 計測を先に送り、直後の共通帰還をSBCで補完する。G474は下位バイト先行。 */
+    batch[7] = motor.encoder_epoch;
+    memcpy(batch+8, &now, 4);
+    for (unsigned i=0; i<4; ++i) {
+        if (motor.axes[i].drive_fresh && motor.axes[i].drive_age_ms <= 8) { batch[6] |= 1U<<i; }
+        memcpy(batch+12+4*i, &motor.axes[i].rotor_counts, 4);
+    }
+    upper_input_t upper = app_upper_input_read(now);
+    uint32_t age = upper.cm4.age_ms + upper.latency_ms + upper.vision_age_ms;
+    float diff = NAN;
+    diag_word(batch+32, UINT16_MAX);
+    if (upper.source == UPPER_CM4 && upper.vision && age <= 500U) {
+        batch[6] |= 16U;
+        diag_word(batch+28, upper.vision_x_mm);
+        diag_word(batch+30, upper.vision_y_mm);
+        diag_word(batch+32, age);
+        diff = feedback.imu_yaw_deg - upper.vision_yaw_raw * (180.0f/32767.0f);
+    }
+    yaw_gyro_t gyro;
+    diag_word(batch+34, INT16_MIN);
+    if (app_yaw_gyro(now, &gyro)) {
+        batch[6] |= 32U;
+        diag_word(batch+34, lroundf(gyro.rate_rad_s*1000));
+    }
+    memcpy(batch+36, &diff, 4);
+    cm4_uart_finish_motion(batch, next_sequence, check_counter);
+    if (board_cm4_uart_write(batch, sizeof(batch))) { tx_sequence = next_sequence; }
 }

@@ -7,6 +7,8 @@
 #include "Device/user_switch.h"
 #include "Protocol/orion_telemetry.h"
 #include <string.h>
+#include <math.h>
+#include "App/app_yaw.h"
 
 enum { DRIBBLER_MODE = 4, KICKER_AUTO = 5, KICKER_MANUAL = 6, DEBOUNCE_MS = 30,
        FAULT_MODE = 9, TELEMETRY_MS = 200, HOLD_RESET_MS = 500, ARM_LIMIT_MS = 15000, KICK_INTERVAL_MS = 500 };
@@ -54,6 +56,21 @@ bool app_power_features_accept(board_can_bus_t bus, const board_can_frame_t *fra
         /* CAN通知ごとに一度だけ加算する。X/Yの符号はOrionのマウス座標に揃える。 */
         mouse.x_counts -= mouse.dx;
         mouse.y_counts -= mouse.dy;
+        /* OrionのmouseOdometryUpdateと同じ換算・取付補正。速度欄はCAN更新ごとの差分。 */
+        float yaw = app_yaw_mouse_rad(frame->received_ms);
+        mouse.odom_valid = isfinite(yaw);
+        if (mouse.odom_valid) {
+            float c = cosf(yaw), s = sinf(yaw);
+            float x = -mouse.dx / 20.0f, y = -mouse.dy / 20.0f;
+            mouse.floor[0] += c*x - s*y;
+            mouse.floor[1] += s*x + c*y;
+            const float k = (0.066f / 1.56f) / 3;
+            float next[2] = {k*(mouse.floor[0]-c+1), k*(mouse.floor[1]-s)};
+            for (unsigned i=0; i<2; ++i) {
+                mouse.step[i] = next[i] - mouse.odom[i];
+                mouse.odom[i] = next[i];
+            }
+        }
     } else if (id == 0x204U) {
         dribbler.seen = true; dribbler.at = frame->received_ms; dribbler.rps = value.value[0];
     } else {

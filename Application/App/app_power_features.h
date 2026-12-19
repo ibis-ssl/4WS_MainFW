@@ -11,6 +11,8 @@ typedef struct {
     uint16_t quality;
     int64_t x_counts, y_counts;
     float x_mm, y_mm;
+    float floor[2], odom[2], step[2];
+    bool odom_valid;
 } app_mouse_status_t;
 typedef struct {
     bool armed, ready, reset_sent, ball_fresh, ball_present;

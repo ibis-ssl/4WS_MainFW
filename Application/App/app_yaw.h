@@ -13,4 +13,5 @@ float app_yaw_heading_rate(float target_rad, float measured_rad, float rate_rad_
 void app_yaw_init(void);
 void app_yaw_sample(const imu_status_t *imu, uint32_t now);
 float app_yaw_deg(uint32_t now);
+float app_yaw_mouse_rad(uint32_t received_ms);
 #endif

@@ -31,6 +31,7 @@ enum {
 
 typedef struct {
     c610_feedback_t feedback;
+    uint32_t rotor_counts;
     uint32_t received_ms, interval_ms;
     uint8_t samples;
     bool rpm_unconfirmed;
@@ -61,6 +62,7 @@ typedef struct {
 } steering_t;
 
 static wheel_t wheels[WHEEL_COUNT];
+static uint8_t encoder_epoch;
 static steering_t steering[BOARD_CAN_COUNT];
 static motor_debug_state_t motion;
 static user_switch_t raw_key, running_key;
@@ -301,6 +303,19 @@ bool app_motor_debug_accept(board_can_bus_t bus, const board_can_frame_t *frame)
             (delta <= 8 || delta >= 8192 - 8);
         wheel->rpm_unconfirmed = suspect;
         if (suspect) { return true; }
+        /* 1回転8192。半回転を超え得る欠測では積算をつながず、SBCに世代変更を通知する。 */
+        if (wheel->samples) {
+            int diff = (int)feedback.angle - (int)wheel->feedback.angle;
+            if (diff > 4096) { diff -= 8192; }
+            if (diff < -4096) { diff += 8192; }
+            uint32_t gap = at - wheel->received_ms;
+            int peak = abs(feedback.rpm) > abs(wheel->feedback.rpm) ? abs(feedback.rpm) : abs(wheel->feedback.rpm);
+            if (!continuous || gap > 8U || gap * (uint32_t)peak >= 30000U || abs(diff) == 4096) {
+                ++encoder_epoch;
+            } else {
+                wheel->rotor_counts += (uint32_t)diff;
+            }
+        }
         wheel->feedback = feedback;
         wheel->interval_ms = continuous ? at - wheel->received_ms : UINT32_MAX;
         wheel->received_ms = at;
@@ -1330,6 +1345,7 @@ static bool manual_targets(const upper_input_t *in, float dt, float voltage, flo
 motor_debug_status_t app_motor_debug_snapshot(uint32_t now)
 {
     motor_debug_status_t result = {
+        .encoder_epoch = encoder_epoch,
         .ff_gate = manual_active && agile_active ? plan_gate : 0,
         .accel_ratio = manual_active && agile_active ? plan_linear : 0,
         .vx = manual_active ? manual_vx : 0, .vy = manual_active ? manual_vy : 0,
@@ -1352,6 +1368,7 @@ motor_debug_status_t app_motor_debug_snapshot(uint32_t now)
             .cal_age_ms = board->calibrated_message ? now - board->calibration_ms : UINT32_MAX,
             .drive_interval_ms = wheel->samples >= 2U ? wheel->interval_ms : UINT32_MAX,
             .steer_interval_ms = board->seen ? board->feedback_interval_ms : UINT32_MAX,
+            .rotor_counts = wheel->rotor_counts,
             .rotor_angle = wheel->feedback.angle, .drive_rpm = wheel->feedback.rpm, .drive_raw_current = wheel->feedback.raw_current,
             .drive_command_ma = wheel->command_ma,
             .drive_target_rpm = motion == MOTOR_DEBUG_DRIVE ?

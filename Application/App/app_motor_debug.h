@@ -42,6 +42,7 @@ typedef struct {
     uint32_t drive_age_ms, steer_age_ms, cal_age_ms;
     uint32_t drive_interval_ms, steer_interval_ms;
     uint16_t rotor_angle;
+    uint32_t rotor_counts;
     int16_t drive_rpm, drive_raw_current, drive_command_ma, drive_target_rpm, drive_ff_ma;
     int16_t steer_angle_mrad, steer_target_mrad;
     int16_t steer_initial_mrad, steer_lower_mrad, steer_upper_mrad;
@@ -51,6 +52,7 @@ typedef struct {
 } motor_debug_axis_status_t;
 typedef struct {
     motor_debug_axis_status_t axes[4];
+    uint8_t encoder_epoch;
     motor_debug_state_t state;
     float vx, vy, ff_gate, accel_ratio;
     int16_t target_rpm;

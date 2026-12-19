@@ -170,8 +170,9 @@ HAL_StatusTypeDef HAL_UART_Receive_DMA(UART_HandleTypeDef *h, uint8_t *data, uin
 HAL_StatusTypeDef HAL_UART_Transmit_DMA(UART_HandleTypeDef *h, uint8_t *data, uint16_t length)
 {
     if (h == &hlpuart1) {
-        assert(length == CM4_UART_FEEDBACK_SIZE + CM4_UART_STATUS_SIZE + CM4_UART_DIAG_SIZE + CM4_UART_RANGE_SIZE && h->hdmatx->Init.Mode == DMA_NORMAL);
-        cm4_tx = data;
+        assert(length == CM4_UART_MOTION_SIZE + CM4_UART_FEEDBACK_SIZE + CM4_UART_STATUS_SIZE + CM4_UART_DIAG_SIZE + CM4_UART_RANGE_SIZE && h->hdmatx->Init.Mode == DMA_NORMAL);
+        cm4_tx = data + CM4_UART_MOTION_SIZE;
+        assert(data[0]==0xab && data[1]==0xef && data[3]==1 && data[4]==cm4_tx[4] && data[5]==cm4_tx[3]);
         cm4_tx_count++;
         return HAL_OK;
     }
@@ -829,6 +830,11 @@ static void test_steer_update(void)
         rpm.data[2] = (uint16_t)values[i] >> 8; rpm.data[3] = values[i];
         assert(app_motor_debug_accept(BOARD_CAN_2, &rpm));
         motor_debug_axis_status_t a = app_motor_debug_snapshot(rpm.received_ms).axes[2];
+        static uint32_t initial;
+        if (!i) { initial = a.rotor_counts; }
+        if (i==2) { assert(a.rotor_counts-initial==2); }
+        if (i==4) { assert(a.rotor_counts-initial==1); }
+        if (i==8) { assert(a.rotor_counts-initial==36); }
         assert(a.drive_rpm == expected[i] && a.drive_age_ms == (i == 1 || i == 3));
     }
     mock_tick = rpm.received_ms;
@@ -2232,7 +2238,18 @@ static void test_cm4_uart(void)
     imu_status_t imu = {.valid = true, .gyro_z_calibrated = true, .sampled_ms = 32,
                         .gyro_z_corrected_dps = 500.0f};
     app_yaw_sample(&imu, 32);
+    board_can_frame_t mouse = {.id=0x241, .length=6, .data={20,0,0,0,30,0}, .received_ms=31};
+    assert(isnan(app_yaw_mouse_rad(29)) && isnan(app_yaw_mouse_rad(133)));
+    assert(app_power_features_accept(BOARD_CAN_2, &mouse));
     app_cm4_uart_feedback(32, false);
+    const float k = .066f/1.56f/3;
+    float motion[4];
+    memcpy(motion,cm4_tx+36,sizeof motion);
+    assert(fabsf(motion[0]-k*(1-2*cosf(.017453293f)))<1e-6f);
+    assert(fabsf(motion[1]+2*k*sinf(.017453293f))<1e-6f);
+    assert(motion[2]==motion[0] && motion[3]==motion[1]);
+    const uint8_t *prefix=cm4_tx-CM4_UART_MOTION_SIZE;
+    assert((prefix[6]&32) && prefix[8]==32 && prefix[34]+prefix[35]*256==8727);
     memcpy(&position, cm4_tx + 13, sizeof(position));
     assert(fabsf(position - 1.0f) < 0.0001f);
     assert(cm4_tx_count == 2 && cm4_tx[3] == 43 && cm4_tx[4] == 2);

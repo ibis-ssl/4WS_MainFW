@@ -39,6 +39,12 @@ void app_yaw_init(void)
     yaw = travel = rotation[0] = 0.0f;
 }
 
+/* CANの受信後、キューを処理するまでにIMUが1周期進む場合がある。 */
+float app_yaw_mouse_rad(uint32_t received_ms)
+{
+    return count && (received_ms - last_ms <= 100U || last_ms - received_ms <= STEP_MS) ? yaw : NAN;
+}
+
 float app_yaw_deg(uint32_t now)
 {
     return count && now - last_ms <= 100U ? yaw / rad_per_deg : NAN;

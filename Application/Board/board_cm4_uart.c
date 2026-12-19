@@ -4,7 +4,7 @@
 #include "usart.h"
 #include <string.h>
 
-enum { RX_SIZE = 512, TX_SIZE = 208 };
+enum { RX_SIZE = 512, TX_SIZE = 248 };
 static DMA_HandleTypeDef rx_dma, tx_dma;
 static volatile uint8_t rx_buffer[RX_SIZE];
 static uint8_t tx_buffer[TX_SIZE];

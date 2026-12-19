@@ -79,7 +79,7 @@ void cm4_uart_encode_feedback(uint8_t out[CM4_UART_FEEDBACK_SIZE], const cm4_uar
     }
     write_float(out + 13, feedback->imu_yaw_deg);
     /* 位置・オドメトリの未実装値を有効な0として配信しない。 */
-    for (unsigned int at = 36; at <= 48; at += 4U) { write_float(out + at, NAN); }
+    for (unsigned i=0; i<4; ++i) { write_float(out + 36 + 4*i, feedback->mouse[i]); }
     for (unsigned int at = 88; at <= 96; at += 4U) { write_float(out + at, NAN); }
     for (unsigned int at = 112; at < CM4_UART_FEEDBACK_SIZE; at += 4U) { write_float(out + at, NAN); }
     out[2] = frame_crc(out, CM4_UART_FEEDBACK_SIZE);
@@ -99,6 +99,16 @@ void cm4_uart_encode_status(uint8_t out[CM4_UART_STATUS_SIZE], uint8_t cycle, ui
 }
 
 /* 直前の帰還と照合できる独立した診断フレーム。 */
+void cm4_uart_finish_motion(uint8_t *out, uint8_t cycle, uint8_t echo)
+{
+    out[0] = 0xab;
+    out[1] = 0xef;
+    out[3] = 1;
+    out[4] = cycle;
+    out[5] = echo;
+    out[2] = frame_crc(out, CM4_UART_MOTION_SIZE);
+}
+
 void cm4_uart_finish_range(uint8_t *out, uint8_t cycle, uint8_t echo)
 {
     out[0] = 0xab;
