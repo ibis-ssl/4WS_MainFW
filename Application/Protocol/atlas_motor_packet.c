@@ -48,9 +48,9 @@ void atlas_encode_angle(uint8_t data[8], unsigned int axis, int16_t mrad)
     uint16_t angle = (uint16_t)mrad;
     field[0] = (uint8_t)angle;
     field[1] = (uint8_t)(angle >> 8);
-    /* 角度制御の上限は1.5 A / 20%。保存上限と可動域の照合はステアFWが行う。 */
-    field[2] = 150;
-    field[3] = 40;
+    /* 通常の角度制御は各軸2 A・Duty 50%。初期校正はステアFWの別設定を使う。 */
+    field[2] = 200; /* 10 mA単位 */
+    field[3] = 100; /* 0.5%単位 */
 }
 
 bool c610_decode_feedback(const uint8_t data[8], c610_feedback_t *feedback)

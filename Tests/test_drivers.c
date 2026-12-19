@@ -654,7 +654,7 @@ static int16_t angle_mrad(unsigned int bus, unsigned int axis)
     const board_can_frame_t *angle = latest_tx(bus, (uint16_t)(0x120U + 2U * bus));
     assert(angle && angle->length == 8);
     const uint8_t *field = &angle->data[4U * axis];
-    assert(field[2] == 150U && field[3] == 40U);
+    assert(field[2] == 200U && field[3] == 100U);
     return (int16_t)((uint16_t)field[0] | (uint16_t)field[1] << 8);
 }
 
