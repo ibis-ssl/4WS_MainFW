@@ -79,6 +79,7 @@ void app_monitor_init(void)
 void app_monitor_accept(board_can_bus_t bus, const board_can_frame_t *frame, bool decode_orion)
 {
     if ((unsigned int)bus >= BOARD_CAN_COUNT || frame == NULL) { return; }
+    app_oled_pages_observe(bus, frame);
     app_monitor_status.last_id[bus] = frame->id;
     if (decode_orion) { (void)orion_can_accept(bus, frame); }
 }

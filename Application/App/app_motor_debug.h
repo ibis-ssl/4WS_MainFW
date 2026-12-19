@@ -40,6 +40,7 @@ bool app_motor_wheel_motion(uint32_t now, motor_wheel_motion_t *out);
 typedef struct {
     uint32_t drive_age_ms, steer_age_ms, cal_age_ms;
     uint32_t drive_interval_ms, steer_interval_ms;
+    uint16_t rotor_angle;
     int16_t drive_rpm, drive_raw_current, drive_command_ma, drive_target_rpm, drive_ff_ma;
     int16_t steer_angle_mrad, steer_target_mrad;
     int16_t steer_initial_mrad, steer_lower_mrad, steer_upper_mrad;

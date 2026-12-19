@@ -23,7 +23,7 @@ typedef struct {
     int32_t manual_omega_limit_mrad_s;
     int32_t vision_x_mm, vision_y_mm, vision_yaw_raw;
     uint16_t vision_age_ms, latency_ms;
-    int32_t speed_mm_s, heading_mrad;
+    int32_t speed_mm_s, direction_mrad, heading_mrad;
     int32_t wheel_mm_s[4], steer_mrad[4];
     int32_t manual_vx_mm_s, manual_vy_mm_s, manual_omega_mrad_s;
     uint16_t manual_limit_mm_s, manual_accel_mm_s2;

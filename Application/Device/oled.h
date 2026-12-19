@@ -16,6 +16,7 @@ extern volatile uint32_t oled_timing_count;
 bool oled_init(void);
 bool oled_begin(void);
 bool oled_text(uint8_t row, uint8_t column, const char *text);
+void oled_invert_row(uint8_t row);
 bool oled_commit(void);
 void oled_process(void);
 void oled_get_status(oled_status_t *out);

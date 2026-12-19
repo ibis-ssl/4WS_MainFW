@@ -33,6 +33,8 @@ static void glyph(char ch, uint8_t *out)
     if (ch >= 'a' && ch <= 'z') { ch = (char)(ch - 'a' + 'A'); }
     if (ch >= '0' && ch <= '9') { memcpy(out, digits[ch - '0'], 5); }
     else if (ch >= 'A' && ch <= 'Z') { memcpy(out, letters[ch - 'A'], 5); }
+    else if (ch == '+') { out[1]=out[3]=8; out[2]=0x1C; }
+    else if (ch == '_') { out[0]=out[1]=out[2]=out[3]=out[4]=0x40; }
     else if (ch == '-') { out[1]=out[2]=out[3]=8; }
     else if (ch == '.') { out[2]=0x60; }
     else if (ch == ':') { out[2]=0x36; }
@@ -65,6 +67,11 @@ bool oled_text(uint8_t row, uint8_t column, const char *text)
     if (!editing || row >= 8U || column >= 21U || text == NULL) { return false; }
     while (*text && column < 21U) { glyph(*text++, pixels + row * 128U + column++ * 6U); }
     return true;
+}
+void oled_invert_row(uint8_t row)
+{
+    if (!editing || row >= 8U) { return; }
+    for (unsigned x = 0; x < 128U; ++x) { pixels[row * 128U + x] ^= 0xFFU; }
 }
 bool oled_commit(void)
 {

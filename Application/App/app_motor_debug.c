@@ -1350,7 +1350,7 @@ motor_debug_status_t app_motor_debug_snapshot(uint32_t now)
             .cal_age_ms = board->calibrated_message ? now - board->calibration_ms : UINT32_MAX,
             .drive_interval_ms = wheel->samples >= 2U ? wheel->interval_ms : UINT32_MAX,
             .steer_interval_ms = board->seen ? board->feedback_interval_ms : UINT32_MAX,
-            .drive_rpm = wheel->feedback.rpm, .drive_raw_current = wheel->feedback.raw_current,
+            .rotor_angle = wheel->feedback.angle, .drive_rpm = wheel->feedback.rpm, .drive_raw_current = wheel->feedback.raw_current,
             .drive_command_ma = wheel->command_ma,
             .drive_target_rpm = motion == MOTOR_DEBUG_DRIVE ?
                 (int16_t)lroundf(manual_active ? wheel->manual_rpm : ramped_rpm) : 0,

@@ -176,6 +176,7 @@ upper_input_t app_upper_input_read(uint32_t now)
                     out.manual_omega_mrad_s != 0 || out.manual_heading;
         out.steer = out.drive;
     } else {
+        out.direction_mrad = (int32_t)be16(data + 26) - 32767;
         out.speed_mm_s = (int32_t)be16(data + 24) - 32767;
         out.drive = (uint8_t)(out.speed_mm_s != 0);
         if (out.pad_polar) {

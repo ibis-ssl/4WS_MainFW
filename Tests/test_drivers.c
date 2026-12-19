@@ -25,6 +25,7 @@
 #include "App/app_yaw.h"
 #include "Protocol/cm4_uart_packet.h"
 #include "App/app_oled_pages.h"
+#include "App/app_oled_rx.h"
 #include "Device/oled.h"
 #include "Board/board_gpio.h"
 #include "Device/orion_can.h"
@@ -1043,6 +1044,70 @@ static void test_power_bench(void)
     assert(latest_tx(1, 0x001) >= &sent[1][reset_at]);
 }
 
+/* ページ操作は実際のADCラダーとSH1106転送を通す。 */
+static void oled_key(uint16_t adc)
+{
+    motor_ticks(45, adc, true, 3);
+    motor_ticks(300, 4095, true, 3);
+}
+
+static void test_oled_groups(void)
+{
+    void mock_oled_enable(void);
+    void assert_oled_row(unsigned index, const char *expected);
+    static const char *const titles[][6] = {
+        {"1.1 HOME","1.2 FAULT"},
+        {"2.1 CAN1 AGE MS","2.2 CAN1 STATS","2.3 CAN2 AGE MS","2.4 CAN2 STATS","2.5 AUX AGE MS","2.6 RX DETAIL"},
+        {"3.1 C610 RX","3.2 C610 CTRL","3.3 C610 TIME"},
+        {"4.1 STEER RX","4.2 STEER REF","4.3 STEER CAL","4.4 LIMIT MRAD"},
+        {"5.1 POWER RX","5.2 POWER FLAGS"},
+        {"6.1 BALL / DRIB","6.2 MOUSE"},
+        {"7.1 UPPER LINK","7.2 COMMAND","7.3 VISION"},
+        {"8.1 SYSTEM","8.2 IMU","8.3 INPUTS"},
+        {"9.1 FW INFO","9.2 RPC / UPDATE","9.3 ORION RX"}
+    };
+    mock_oled_enable();
+    assert(app_init());
+    motor_ticks(900,4095,true,3);
+    for (unsigned g=0;g<9;++g) {
+        for (unsigned p=0;p<6 && titles[g][p];++p) {
+            if (p) { oled_key(300); }
+            else if (g) { oled_key(1500); }
+            assert_oled_row(0,titles[g][p]);
+            if (g==1 && p==5) {
+                motor_ticks(200,4095,true,3);
+                assert_oled_row(1,"CAN1 ID 201 DLC 8");
+                motor_ticks(710,0,true,3);
+                motor_ticks(190,4095,true,3);
+                assert_oled_row(1,"CAN1 ID 202 DLC 8");
+            }
+            if (g==6 && p==1) {
+                uint8_t a1[64] = {[0]=254,[1]=1,[8]=127,[9]=255,[12]=0x93,[13]=0x87,
+                    [14]=0x8b,[15]=0xb7,[16]=0x87,[17]=0xcf,[22]=40,[23]=5,[24]=127,[25]=255,
+                    [26]=128,[27]=4,[28]='A',[29]='1',[30]=255,[31]=153,[40]=1,[42]=150,[43]=20};
+                assert(app_upper_input_accept(UPPER_CM4,a1,64,mock_tick));
+                motor_ticks(195,4095,true,3);
+                assert_oled_row(1,"A1 V0 DIR5");
+            }
+        }
+    }
+    oled_key(0);
+    assert_oled_row(0,"1.1 HOME");
+    board_can_frame_t error = {.id=0,.length=8,.received_ms=mock_tick};
+    for (unsigned i=0;i<5;++i) {
+        error.data[2] = i;
+        app_oled_pages_observe(BOARD_CAN_2,&error);
+    }
+    assert(app_oled_fault(0)->data[2]==4 && app_oled_fault(3)->data[2]==1 && !app_oled_fault(4));
+    oled_key(2500);
+    assert_oled_row(0,"1.2 FAULT");
+    motor_ticks(710,0,true,3);
+    motor_ticks(300,4095,true,3);
+    assert_oled_row(4,"SRC 0 CODE 0003");
+    oled_key(0);
+    assert_oled_row(0,"1.1 HOME");
+}
+
 static void test_upper_oled(void)
 {
     void mock_oled_enable(void);
@@ -1051,9 +1116,9 @@ static void test_upper_oled(void)
     assert(app_init());
     motor_ticks(720, 4095, true, 3);
     assert(app_board_reset_status() == BOARD_RESET_READY);
-    assert_oled_row(0, "01/18 UPPER");
+    assert_oled_row(0, "1.1 HOME");
     motor_ticks(180, 4095, true, 3);
-    assert_oled_row(7, "");
+    assert_oled_row(7, "NO COMMAND");
     uint8_t data[UPPER_PACKET_SIZE] = {[0] = 0xFE, [10] = 20, [11] = 5, [20] = 0, [21] = 12,
                                       [22] = 1, [23] = 3, [24] = 0x80, [25] = 0};
     assert(app_upper_input_accept(UPPER_CM4, data, sizeof(data), mock_tick));
@@ -1064,7 +1129,7 @@ static void test_upper_oled(void)
     rtt_input = command;
     motor_ticks(200, 4095, true, 3);
     assert(strcmp(rtt_output, "OK cmd\n") == 0);
-    assert_oled_row(1, "M0 RTT C1 R1 HZ");
+    assert_oled_row(2, "RTT 1HZ M3");
     /* RTT保持中に着いたCM4指令は、RTT期限切れ後に流用しない。 */
     assert(app_upper_input_accept(UPPER_CM4, data, sizeof(data), mock_tick));
     motor_ticks(70, 4095, true, 3);
@@ -1096,7 +1161,6 @@ static void test_upper_oled(void)
     rx_position[0] = rx_position[1] = 0;
     motor_ticks(190, 4095, true, 3);
     assert_oled_row(5, "PWR ID  00000010");
-    motor_ticks(40, 3500, true, 3);
     motor_ticks(190, 4095, true, 3);
     assert_oled_row(2, "S0 CRC 12345678");
 
@@ -1110,32 +1174,32 @@ static void test_upper_oled(void)
 
     mock_gpio_low = 0U;
     motor_ticks(100, 4095, true, 3);
-    /* 中央で概要、右5回で操舵。未校正でも温度を表示し、失効後に古い値を消す。 */
+    /* 中央で概要、右3回で操舵。未校正でも温度を表示し、失効後に古い値を消す。 */
     motor_ticks(40, 0, true, 3);
     motor_ticks(40, 4095, true, 3);
-    for (unsigned int i = 0; i < 5U; ++i) {
+    for (unsigned int i = 0; i < 3U; ++i) {
         motor_ticks(40, 1500, true, 3);
         motor_ticks(40, 4095, true, 3);
     }
     motor_ticks(180, 4095, true, 3);
-    assert_oled_row(0, "06/18 STEER MRAD");
+    assert_oled_row(0, "4.1 STEER RX");
     motor_ticks(180, 4095, true, 3);
-    assert_oled_row(6, "G0   NO RX G1   NO RX");
+    assert_oled_row(6, "S0 AGE --");
     mock_steer_can2_invalid = true;
     motor_ticks(180, 4095, true, 2);
-    assert_oled_row(4, "G2 UNCAL");
+    assert_oled_row(4, "2   N/A     0     --");
     inject(0, 0x290U, (const uint8_t[8]){0x31, 1, 0xFF, 0xFF});
     inject(1, 0x292U, (const uint8_t[8]){0, 0x80, 0, 0});
     incoming[0][0].length = incoming[1][0].length = 4;
     app_process();
     rx_position[0] = rx_position[1] = 0;
     motor_ticks(180, 4095, true, 3);
-    assert_oled_row(6, "G0   30.5C G1   -0.1C");
+    assert_oled_row(3, "1     0     0   -0.1");
     motor_ticks(180, 4095, true, 3);
-    assert_oled_row(7, "G2     N/A G3    0.0C");
+    assert_oled_row(4, "2   N/A     0    N/A");
     mock_tick += 2500;
     motor_ticks(180, 4095, true, 3);
-    assert_oled_row(7, "G2   NO RX G3   NO RX");
+    assert_oled_row(5, "3   N/A     0  STALE");
     mock_steer_can2_invalid = false;
 }
 
@@ -2312,6 +2376,7 @@ int main(int argc, char **argv)
     if (argc>1 && strcmp(argv[1],"update")==0) { test_steer_update(); puts("PASS: steering temperatures and RTT-to-CAN firmware update"); return 0; }
     if (argc>1 && strcmp(argv[1],"power")==0) { test_power_supply(); puts("PASS: power keepalive, HV standby and shutdown"); return 0; }
     if (argc>1 && strcmp(argv[1],"power-bench")==0) { test_power_bench(); puts("PASS: power limits, mouse and kicker mode interlock"); return 0; }
+    if (argc>1 && strcmp(argv[1],"oled-groups")==0) { test_oled_groups(); puts("PASS: OLED 28 pages"); return 0; }
     if (argc>1 && strcmp(argv[1],"upper-oled")==0) { test_upper_oled(); puts("PASS: SW7, RTT priority, firmware IDs and OLED pages"); return 0; }
     if (argc>1 && strcmp(argv[1],"cm4-uart")==0) { test_yaw(); test_cm4_uart(); puts("PASS: Orion-compatible J13 UART and feedback"); return 0; }
     if (argc>1 && strcmp(argv[1],"rtt-buttons")==0) { test_rtt_buttons(); puts("PASS: RTT button mode, release, lease and physical takeover"); return 0; }
