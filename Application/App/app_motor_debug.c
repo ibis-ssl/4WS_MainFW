@@ -130,6 +130,7 @@ static struct {
     int16_t value[2];
     uint32_t at;
     bool seen;
+    uint16_t mv;
 } steering_temperature[BOARD_CAN_COUNT];
 
 static bool fresh(uint32_t now, uint32_t at, uint32_t timeout)
@@ -321,8 +322,9 @@ bool app_motor_debug_accept(board_can_bus_t bus, const board_can_frame_t *frame)
 bool app_motor_debug_accept_temperature(board_can_bus_t bus, const board_can_frame_t *frame)
 {
     if (frame->id != 0x290U && frame->id != 0x292U) { return false; }
-    if (frame->id == 0x290U + 2U * bus && frame->length == 4U) {
-        atlas_decode_temperature(frame->data, steering_temperature[bus].value);
+    if (frame->id == 0x290U + 2U * bus && (frame->length == 4U || frame->length == 6U)) {
+        steering_temperature[bus].mv =
+            atlas_decode_temperature(frame->data, frame->length, steering_temperature[bus].value);
         steering_temperature[bus].at = frame->received_ms;
         steering_temperature[bus].seen = true;
     }
@@ -1401,6 +1403,7 @@ steer_temperature_t app_motor_debug_temperature(uint32_t now)
         unsigned int bus = i / 2U;
         bool current = steering_temperature[bus].seen &&
             fresh(now, steering_temperature[bus].at, CALIBRATION_TIMEOUT_MS);
+        result.mv[bus] = current ? steering_temperature[bus].mv : UINT16_MAX;
         result.decic[i] = current ? steering_temperature[bus].value[i % 2U] : INT16_MIN;
         if (current) { result.seen_mask |= 1U << i; }
         if (result.decic[i] != INT16_MIN) { result.valid_mask |= 1U << i; }

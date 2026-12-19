@@ -10,7 +10,7 @@ Mainでは[更新用の96 KiB](../Application/App/app_update_buffer.h)を共用�
 
 ## ステア温度
 
-CAN1の `0x290` とCAN2の `0x292` はDLC 4で、M0／M1の温度を符号付きlittle-endian int16、0.1℃単位で格納する。MainはバスとDLCを照合し、2.5秒以上経過した値と `0x8000` を無効扱いにする。RTTの `temp` はg0〜g3の受信マスク、温度有効マスク、生値を返す。PCツールは無効値をJSONの `null` へ変換する。
+CAN1の `0x290` とCAN2の `0x292` はDLC 6で、先頭4バイトにM0／M1の温度を符号付きlittle-endian int16、0.1℃単位で格納する。末尾2バイトは基板の電圧（uint16 LE、mV）。RTTの `temp` 末尾の `mv` はS0、S1の順で、無効・期限切れ・旧DLC 4は65535になる。PCでは `steer_voltage_v` にV単位で出力される。MainはバスとDLCを照合し、2.5秒以上経過した値と `0x8000` を無効扱いにする。RTTの `temp` はg0〜g3の受信マスク、温度有効マスク、生値を返す。PCツールは無効値をJSONの `null` へ変換する。
 
 ## PCからの操作
 

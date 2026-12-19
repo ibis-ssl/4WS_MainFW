@@ -6,8 +6,8 @@ confirmed_id,0x130,0x130,axis_pair,main-to-steering,duty_target_with_limits,high
 confirmed_id,0x132,0x132,axis_pair,main-to-steering,duty_target_with_limits,high,500Hz,true,true,first_axis=2; following odd ID unused; DLC8; current and duty limits; duty mode; send on limit change
 confirmed_id,0x230,0x230,axis_pair,steering-to-main,spi_angle_current_feedback,high,500Hz,true,false,first_axis=0; following odd ID unused; DLC8; SPI steering angle; current magnitude
 confirmed_id,0x232,0x232,axis_pair,steering-to-main,spi_angle_current_feedback,high,500Hz,true,false,first_axis=2; following odd ID unused; DLC8; SPI steering angle; current magnitude
-confirmed_id,0x290,0x290,axis_pair,steering-to-main,temperature,low,1Hz,true,false,first_axis=0; following odd ID unused; DLC4; NTC conversion and thresholds TBD
-confirmed_id,0x292,0x292,axis_pair,steering-to-main,temperature,low,1Hz,true,false,first_axis=2; following odd ID unused; DLC4; NTC conversion and thresholds TBD
+confirmed_id,0x290,0x290,axis_pair,steering-to-main,temperature,low,1Hz,true,false,first_axis=0; following odd ID unused; DLC6; 2xi16 deciC + u16 mV LE (0xFFFF invalid)
+confirmed_id,0x292,0x292,axis_pair,steering-to-main,temperature,low,1Hz,true,false,first_axis=2; following odd ID unused; DLC6; 2xi16 deciC + u16 mV LE (0xFFFF invalid)
 confirmed_id,0x350,0x350,axis_pair,main-to-steering,board_control,medium,10Hz,true,true,first_axis=0; following odd ID unused; DLC2 requested states; Main motor debug implemented; send on change; timeout500ms
 confirmed_id,0x352,0x352,axis_pair,main-to-steering,board_control,medium,10Hz,true,true,first_axis=2; following odd ID unused; DLC2 requested states; Main motor debug implemented; send on change; timeout500ms
 confirmed_id,0x510,0x510,axis_pair,steering-to-main,spi_initial_calibration,low,approximately_5Hz,true,false,first_axis=0; 0x511 unused; DLC8; initial SPI angles; other config flags; states; Main motor debug receives

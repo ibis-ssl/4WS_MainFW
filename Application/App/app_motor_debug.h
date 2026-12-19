@@ -14,6 +14,7 @@ bool app_motor_debug_accept(board_can_bus_t bus, const board_can_frame_t *frame)
 bool app_motor_debug_accept_temperature(board_can_bus_t bus, const board_can_frame_t *frame);
 typedef struct {
     int16_t decic[4];
+    uint16_t mv[2]; /* 基板順。無効、旧形式、期限切れはUINT16_MAX。 */
     uint8_t seen_mask, valid_mask;
 } steer_temperature_t;
 steer_temperature_t app_motor_debug_temperature(uint32_t now);

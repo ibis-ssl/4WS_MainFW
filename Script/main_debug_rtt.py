@@ -1,4 +1,4 @@
-"""PCからRTTでMainの温度診断とCM4相当のステアFW更新を実行する。"""
+"""PCからRTTでMainのステア温度・電圧診断とCM4相当のステアFW更新を実行する。"""
 import argparse
 import hashlib
 import json
@@ -55,7 +55,9 @@ def read_temperature(rtt):
     values = fields(rtt.call("temp"), "TEMP")
     seen, valid = (int(values[key], 16) for key in ("seen", "valid"))
     raw = [int(value) for value in values["decic"].split(",")]
+    mv = [int(value) for value in values.get("mv", "65535,65535").split(",")]
     return {"seen": seen, "valid": valid, "decic": raw,
+            "steer_voltage_v": [None if value == 65535 else value / 1000 for value in mv],
             "celsius": [value / 10 if valid & (1 << i) else None for i, value in enumerate(raw)]}
 
 

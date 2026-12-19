@@ -155,9 +155,10 @@ static void dispatch(const char *line, uint32_t now, uint8_t mode, user_switch_t
     if (strcmp(line, "temp") == 0) {
         steer_temperature_t value = app_motor_debug_temperature(board_millis());
         char text[100];
-        (void)snprintf(text, sizeof(text), "TEMP seen=%X valid=%X decic=%d,%d,%d,%d\n",
+        (void)snprintf(text, sizeof(text), "TEMP seen=%X valid=%X decic=%d,%d,%d,%d mv=%u,%u\n",
                        (unsigned int)value.seen_mask, (unsigned int)value.valid_mask,
-                       value.decic[0], value.decic[1], value.decic[2], value.decic[3]);
+                       value.decic[0], value.decic[1], value.decic[2], value.decic[3],
+                       value.mv[0], value.mv[1]);
         board_debug_rtt_write(text);
         return;
     }

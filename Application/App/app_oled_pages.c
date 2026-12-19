@@ -42,6 +42,7 @@ typedef enum {
     LIMITS,
     POWER,
     SWITCHES,
+    VOLTAGES,
     AUX,
     MOUSE,
     LINKS,
@@ -424,11 +425,13 @@ static void raw_page(uint32_t now)
             row(4 + i, "%d %u %u %u", cal[i].initial_phase_mrad, cal[i].initialized, cal[i].state,
                 d[4 * i + 2] >> 1);
         }
-    } else if ((selection == TMP0 || selection == TMP1) && r->dlc == 4) {
+    } else if ((selection == TMP0 || selection == TMP1) && (r->dlc == 4 || r->dlc == 6)) {
         int16_t temp[2];
-        atlas_decode_temperature(d, temp);
+        uint16_t mv = atlas_decode_temperature(d, r->dlc, temp);
         row(3, "RAW 0.1C");
         row(4, "%d %d", temp[0], temp[1]);
+        if (mv != UINT16_MAX) { row(5, "BAT %u MV", mv); }
+        else { row(5, "BAT N/A"); }
     } else if (selection >= BAT && selection <= FLAGS && power_packet_decode(node->id, d, r->dlc, &power)) {
         if (selection == FLAGS) {
             row(3, "FLAGS %02X", power.flags);
@@ -528,6 +531,8 @@ static void wheel_page(uint32_t now, const motor_debug_status_t *motor)
             uint32_t ms = page == CAL ? motor->axes[2 * b].cal_age_ms : age(TMP0 + b, now);
             if (ms == UINT32_MAX) {
                 row(6 + b, "S%u AGE --", b);
+            } else if (page == STEER && t.mv[b] != UINT16_MAX) {
+                row(6 + b, "S%u %u.%03uV %uMS", b, t.mv[b] / 1000U, t.mv[b] % 1000U, (unsigned)ms);
             } else {
                 row(6 + b, "S%u AGE %luMS", b, (unsigned long)ms);
                 if (ms >= 2500) {
@@ -551,7 +556,7 @@ static void upper_pages(uint32_t now, const imu_status_t *imu, const power_board
     static const char *const titles[PAGE_COUNT] = {
         "HOME",       "FAULT",    "CAN1 AGE MS", "CAN1 STATS",  "CAN2 AGE MS", "CAN2 STATS",   "AUX AGE MS",
         "RX DETAIL",  "C610 RX",  "C610 CTRL",   "C610 TIME",   "STEER RX",    "STEER REF",    "STEER CAL",
-        "LIMIT MRAD", "POWER RX", "POWER FLAGS", "BALL / DRIB", "MOUSE",       "UPPER LINK",   "COMMAND",
+        "LIMIT MRAD", "POWER RX", "POWER FLAGS", "BUS VOLTAGE", "BALL / DRIB", "MOUSE",       "UPPER LINK",   "COMMAND",
         "VISION",     "SYSTEM",   "IMU",         "INPUTS",      "FW INFO",     "RPC / UPDATE", "ORION RX"};
     row(0, "%u.%u %s", group + 1, page - first[group] + 1, titles[page]);
     upper_input_t upper = app_upper_input_read(now);
@@ -685,6 +690,28 @@ static void upper_pages(uint32_t now, const imu_status_t *imu, const power_board
         row(7, "WARN %s%s", low ? "LOW " : hot ? "" : "--", hot ? "HOT" : "");
         if (hot || low) {
             oled_invert_row(7);
+        }
+        break;
+    }
+    case VOLTAGES: {
+        steer_temperature_t t = app_motor_debug_temperature(now);
+        if (power_board_battery_fresh(now)) {
+            decimal(1, "215 PWR", p->battery_voltage, "V");
+        } else {
+            row(1, "215 PWR %s", p->battery_valid ? "STALE" : "--");
+        }
+        for (unsigned b = 0; b < 2; ++b) {
+            unsigned y = 3 + 2 * b;
+            uint32_t ms = age(TMP0 + b, now);
+            if (t.mv[b] != UINT16_MAX) {
+                row(y, "%03X S%u %u.%03u V", 0x290 + 2 * b, b, t.mv[b] / 1000U, t.mv[b] % 1000U);
+            } else {
+                row(y, "%03X S%u %s", 0x290 + 2 * b, b, ms == UINT32_MAX ? "--" : ms >= 2500 ? "STALE" : "N/A");
+            }
+            if (ms != UINT32_MAX) { row(y + 1, "AGE %luMS", (unsigned long)ms); }
+        }
+        if (t.mv[0] != UINT16_MAX && t.mv[1] != UINT16_MAX) {
+            row(7, "S0-S1 %d MV", (int)t.mv[0] - t.mv[1]);
         }
         break;
     }

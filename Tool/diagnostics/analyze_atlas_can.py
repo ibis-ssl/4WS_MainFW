@@ -14,7 +14,7 @@ FRAMES = {0x000: (8, None, '共通エラー'), 0x200: (8, None, 'C610電流指�
 for board in (0, 1):
     for base, length, label in (
         (0x120, 8, '角度指令'), (0x130, 8, 'Duty指令'),
-        (0x230, 8, '角度・電流帰還'), (0x290, 4, '温度'),
+        (0x230, 8, '角度・電流帰還'), (0x290, 6, '温度・電圧'),
         (0x350, 2, '基板制御'), (0x510, 8, '校正・軸状態'),
     ):
         FRAMES[base + 2 * board] = (length, board, label)
@@ -23,6 +23,10 @@ for board in (0, 1):
 
 
 def decode_last(identifier, payload):
+    if identifier in (0x290, 0x292):
+        mv = struct.unpack_from('<H', payload, 4)[0] if len(payload) == 6 else 65535
+        return dict(celsius=[None if v == -32768 else v / 10 for v in struct.unpack_from('<hh', payload)],
+                    battery_v=None if mv == 65535 else mv / 1000)
     if 0x201 <= identifier <= 0x204:
         angle, rpm, current = struct.unpack_from('>Hhh', payload)
         return dict(rotor_angle_raw=angle, motor_rpm=rpm, current_raw=current, valid_angle=angle <= 8191)
@@ -97,7 +101,7 @@ def analyze(stream):
             item.update(label=label, dlc_matches=length == expected_dlc)
             if board is not None and len(board_buses[board]) == 1:
                 item['bus_matches'] = bus in board_buses[board]
-            if item['dlc_matches']:
+            if item['dlc_matches'] or (identifier in (0x290, 0x292) and length == 4):
                 decoded = decode_last(identifier, last[bus, identifier, length][1])
                 if decoded is not None:
                     item['last'] = decoded
