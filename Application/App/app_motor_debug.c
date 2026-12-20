@@ -83,6 +83,7 @@ static bool manual_armed, manual_active;
 static upper_source_t manual_source;
 static uint8_t manual_mode;
 static float manual_yaw;
+static bool field_active;
 static yaw_gyro_t manual_origin;
 static float manual_vx, manual_vy, manual_omega;
 /* 反転完了時に残った最大偏差から再加速の初期制限を決める。 */
@@ -1181,6 +1182,8 @@ static bool plan_targets(const upper_input_t *input, float dt, float battery_vol
         float voltage_limited_current = (effective_voltage - back_emf) / manual_winding_resistance;
         motoring_current[i] = fminf(manual_current_limit, fmaxf(0.0f, voltage_limited_current));
     }
+    /* 相対角の帰還は維持し、座標変換と方位PDのP項だけを切り替える。 */
+    float control_yaw = input->field_yaw ? app_yaw_deg(now) * 0.01745329252f : manual_yaw;
     float vx = input->manual_vx_mm_s * 0.001f, vy = input->manual_vy_mm_s * 0.001f;
     float limit = input->manual_limit_mm_s * 0.001f;
     float translation = hypotf(vx, vy);
@@ -1194,7 +1197,7 @@ static bool plan_targets(const upper_input_t *input, float dt, float battery_vol
         vy *= demand_limit / translation;
     }
     if (input->manual_world) {
-        float c = cosf(manual_yaw), s = sinf(manual_yaw);
+        float c = cosf(control_yaw), s = sinf(control_yaw);
         float forward = c * vx + s * vy;
         vy = -s * vx + c * vy;
         vx = forward;
@@ -1210,7 +1213,7 @@ static bool plan_targets(const upper_input_t *input, float dt, float battery_vol
         }
         if (now-heading_change_ms >= 100U) { heading_moving = false; }
         if (!heading_moving) { max_omega = fminf(1, max_omega); }
-        omega = app_yaw_heading_rate(input->heading_mrad * 0.001f, manual_yaw, measured_omega, max_omega);
+        omega = app_yaw_heading_rate(input->heading_mrad * 0.001f, control_yaw, measured_omega, max_omega);
     }
 
     float speed_scale = manual_speed_scale(vx, vy, omega, limit);
@@ -1761,6 +1764,7 @@ static void process_manual(uint32_t now, const upper_input_t *input, const yaw_g
         else if (motion_ready(MOTOR_DEBUG_DRIVE, now, true)) {
             manual_armed = true;
             manual_source = input->source;
+            field_active = input->field_yaw;
         }
         return;
     }
@@ -1921,6 +1925,10 @@ void app_motor_debug_process(uint32_t now, uint8_t selected, user_switch_t key, 
     else if (!app_yaw_gyro(now, &gyro) || (manual_active && gyro.epoch != manual_origin.epoch)) {
         manual_block = "IMU";
     }
+    if (!manual_block && !upper.stop && (manual_active || manual_armed) &&
+        field_active != upper.field_yaw) { manual_block = "FRAME"; }
+    if (!manual_block && upper.field_yaw &&
+        (!app_yaw_field_ready(now) || (!manual_active && !upper.vision))) { manual_block = "VISION"; }
     if (manual_block != NULL) {
         if (manual_active || manual_armed) { manual_reason = manual_block; }
         if (manual_active) { begin_stop(now); }

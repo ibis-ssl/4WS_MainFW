@@ -11,6 +11,14 @@ static float rotation[HISTORY], yaw, travel;
 static unsigned int head, count, window;
 static uint32_t last_ms, errors;
 static yaw_gyro_t gyro;
+static bool field_synced;
+static uint32_t observation_ms;
+
+bool app_yaw_field_ready(uint32_t now)
+{
+    if (now - observation_ms > MAX_AGE_MS) { field_synced = false; }
+    return field_synced;
+}
 
 /* Visionの再同期と独立した手動操作用の積分値。再初期化をまたいで差分を取らない。 */
 bool app_yaw_gyro(uint32_t now, yaw_gyro_t *out)
@@ -34,6 +42,7 @@ float app_yaw_heading_rate(float target_rad, float measured_rad, float rate_rad_
 void app_yaw_init(void)
 {
     if (count) { ++gyro.epoch; }
+    field_synced = false;
     gyro.angle_rad = gyro.rate_rad_s = 0.0f;
     head = count = window = 0;
     yaw = travel = rotation[0] = 0.0f;
@@ -102,4 +111,11 @@ void app_yaw_sample(const imu_status_t *imu, uint32_t now)
     float error = remainderf(observed - yaw, tau);
     float gain = stationary && fabsf(error) > 10.0f * rad_per_deg ? 1.0f : 0.001f;
     yaw = remainderf(yaw + gain * error, tau);
+    /* 大きな初期偏差を抱えたまま駆動しない。過去の受信で期限を延長しない。 */
+    if (input.source == UPPER_CM4 && input.field_yaw) {
+        if (app_yaw_field_ready(now) || fabsf(error) <= 10.0f * rad_per_deg || stationary) {
+            observation_ms = last_ms - age;
+            field_synced = true;
+        }
+    }
 }

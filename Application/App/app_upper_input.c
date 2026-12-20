@@ -3,7 +3,7 @@
 #include <string.h>
 #include <math.h>
 
-enum { STEER_INIT = 0x10, PAD_POLAR = 0x20, RATE_BUCKET_MS = 100, RATE_BUCKETS = 10 };
+enum { FIELD_YAW = 4, STEER_INIT = 0x10, PAD_POLAR = 0x20, RATE_BUCKET_MS = 100, RATE_BUCKETS = 10 };
 typedef struct {
     uint32_t at, count;
 } rate_bucket_t;
@@ -67,7 +67,7 @@ static bool accept_polar(input_t *input, const uint8_t *data, uint32_t now)
             if (be16(data+i) == 65535U) { return false; }
         }
     } else if (data[23] != 3U) { return false; }
-    if ((data[22] & ~(PAD_POLAR | 9U)) || data[1] > 200U) { return false; }
+    if ((data[22] & ~(PAD_POLAR | FIELD_YAW | 9U)) || data[1] > 200U) { return false; }
     if (data[22] & 8U) { input->pad_vx = input->pad_vy = 0; return true; }
     int32_t speed = (int32_t)be16(data + 24) - 32767;
     int32_t angle = (int32_t)be16(data + 26) - 32767;
@@ -92,7 +92,8 @@ bool app_upper_input_accept(upper_source_t source, const uint8_t *data, size_t s
     input_t *input = source == UPPER_CM4 ? &cm4 : &rtt;
     if (!data || size != UPPER_PACKET_SIZE || data[0] != 0xFEU ||
         (data[23] != 3U && data[23] != 5U &&
-         !(source == UPPER_RTT && data[23] == UPPER_RTT_MANUAL)) || (data[22] & 0xC4U) != 0U ||
+         !(source == UPPER_RTT && data[23] == UPPER_RTT_MANUAL)) || (data[22] & 0xC0U) != 0U ||
+        ((data[22] & FIELD_YAW) && !(data[22] & PAD_POLAR)) ||
         ((data[22] & PAD_POLAR) && (source != UPPER_CM4 || !accept_polar(input, data, now))) ||
         ((data[22] & STEER_INIT) && (source != UPPER_CM4 || data[23] != 3U ||
             (!(data[22] & 8U) && (data[22] != STEER_INIT || data[10] || data[11] ||
@@ -147,6 +148,7 @@ upper_input_t app_upper_input_read(uint32_t now)
     out.stop = (data[22] & 8U) != 0U;
     out.steer_init = (data[22] & STEER_INIT) != 0U;
     out.pad_polar = (data[22] & PAD_POLAR) != 0U;
+    out.field_yaw = (data[22] & FIELD_YAW) != 0U;
     out.vision = (data[22] & 1U) != 0U;
     out.vision_x_mm = (int32_t)be16(data + 2) - 32767;
     out.vision_y_mm = (int32_t)be16(data + 4) - 32767;

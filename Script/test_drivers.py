@@ -65,6 +65,9 @@ subprocess.run([str(exe), 'rtt-manual'], check=True, cwd=out)
 subprocess.run([str(exe), 'rtt-manual-voltage'], check=True, cwd=out)
 subprocess.run([str(exe), 'rtt-manual-braking'], check=True, cwd=out)
 subprocess.run([str(exe), 'rtt-manual-slow'], check=True, cwd=out)
+for mode in ('3', '5'):
+    subprocess.run([str(exe), 'field-yaw', mode], check=True, cwd=out)
+    subprocess.run([str(exe), 'field-yaw', mode, 'change'], check=True, cwd=out)
 for mode in range(3):
     subprocess.run([str(exe), 'uart-polar', str(mode)], check=True, cwd=out)
     subprocess.run([str(exe), 'uart-polar', str(mode), 'agile'], check=True, cwd=out)

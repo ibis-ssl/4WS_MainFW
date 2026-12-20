@@ -1907,6 +1907,44 @@ static void test_allocation(char scenario)
     }
 }
 
+/* Visionが90°のとき、フィールド+Yは機体前方。相対角は0のまま。 */
+static void test_field_yaw(bool agile, bool change_frame)
+{
+    assert(app_init());
+    mock_gpio_low = 0;
+    manual_warmup();
+    uint8_t p[64] = {[0]=0xfe, [6]=0xbf,[7]=0xff,[8]=0xbf,[9]=0xff,
+        [12]=0x8b,[13]=0xb7,[14]=0x81,[15]=0xf3,[16]=0x87,[17]=0xcf,
+        [22]=0x2c,[23]=agile ? 5 : 3,[24]=0x81,[25]=0x2b,[26]=0x86,[27]=0x22,
+        [28]='A',[29]='1',[30]=255,[31]=153,[40]=1};
+    for (int i=0; i<4; ++i) { p[32+i*2]=127; p[33+i*2]=255; }
+    assert(app_upper_input_accept(UPPER_CM4,p,64,mock_tick));
+    motor_ticks(10,4095,true,3);
+    assert(app_motor_j13_state()==J13_WAIT);
+    p[22]=0x2d;
+    for (int i=0; i<30; ++i) {
+        ++p[1]; assert(app_upper_input_accept(UPPER_CM4,p,64,mock_tick));
+        motor_ticks(20,4095,true,3);
+    }
+    assert(app_motor_j13_state()==J13_READY && fabsf(app_yaw_deg(mock_tick)-90)<0.1f);
+    p[22]=0x25;
+    ++p[1]; assert(app_upper_input_accept(UPPER_CM4,p,64,mock_tick));
+    motor_ticks(30,4095,true,3);
+    assert(app_motor_j13_state()==J13_ACTIVE && app_motor_manual_yaw_mrad()==0);
+    for (int i=0; i<4; ++i) {
+        assert(app_motor_debug_snapshot(mock_tick).axes[i].drive_target_rpm>0);
+        assert(abs(angle_mrad(i/2,i%2))<10);
+    }
+    p[22]=change_frame ? 0x21 : 0x24;
+    for (int i=0;i<26;++i) {
+        ++p[1]; assert(app_upper_input_accept(UPPER_CM4,p,64,mock_tick));
+        motor_ticks(20,4095,true,3);
+        if (i==0) assert((app_motor_j13_state()==J13_ACTIVE)==!change_frame);
+    }
+    assert(app_motor_j13_state()==J13_WAIT);
+    assert_stop(0); assert_stop(1);
+}
+
 static void test_network_polar(unsigned int mode, bool agile)
 {
     assert(app_init());
@@ -3076,6 +3114,7 @@ int main(int argc, char **argv)
     if (argc>1 && strcmp(argv[1],"idle-angle")==0) { test_idle_angle(); puts("PASS: idle angle"); return 0; }
     if (argc>2 && strcmp(argv[1],"corner")==0) { test_corner((unsigned)atof(argv[2]),argc>3); puts("PASS: A1 corner"); return 0; }
     if (argc>2 && strcmp(argv[1],"allocation")==0) { test_allocation(argv[2][0]); puts("PASS: allocation"); return 0; }
+    if (argc>2 && strcmp(argv[1],"field-yaw")==0) { test_field_yaw(argv[2][0]=='5', argc>3); puts("PASS: field yaw"); return 0; }
     if (argc>2 && strcmp(argv[1],"uart-polar")==0) { test_network_polar((unsigned int)(argv[2][0]-'0'), argc>3); puts("PASS: UART polar drive"); return 0; }
     if (argc>1 && strcmp(argv[1],"uart-cal")==0) { test_network_calibration(); puts("PASS: UART calibration"); return 0; }
     if (argc>1 && strcmp(argv[1],"rtt-upper-cal")==0) { test_rtt_upper_calibration(); puts("PASS: RTT calibration and keepalive in SW7 0-2"); return 0; }
