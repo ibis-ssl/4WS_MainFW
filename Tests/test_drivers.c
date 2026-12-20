@@ -2699,6 +2699,27 @@ static void test_alarm(void)
     assert_tone(0);
     motor_ticks(202,4095,true,3);
     assert_tone(2000);
+    /* 21.000 Vで切替開始。各1秒の先頭で発音を開始し、2秒後に繰り返す。 */
+    frame.received_ms=mock_tick;
+    frame.data[4]=0x08; frame.data[5]=0x52;
+    assert(app_motor_debug_accept_temperature(0,&frame));
+    for (unsigned ms=0; ms<=2000; ++ms) {
+        motor_ticks(1,4095,true,3);
+        unsigned half = ms>=1000 && ms<2000 ? 42 : 202;
+        unsigned hz = half==42 ? 2200 : 2000;
+        assert_tone(((ms%1000)/half)%2 ? 0 : hz);
+    }
+    /* 21.001 Vに戻ると1秒後も通常の低電圧音が続く。 */
+    frame.received_ms=mock_tick;
+    frame.data[4]=0x09;
+    assert(app_motor_debug_accept_temperature(0,&frame));
+    motor_ticks(1001,4095,true,3);
+    assert_tone(2000);
+    frame.received_ms=mock_tick;
+    frame.data[4]=0x07;
+    assert(app_motor_debug_accept_temperature(0,&frame));
+    motor_ticks(1001,4095,true,3);
+    assert_tone(2200);
     frame=(board_can_frame_t){.id=0x224,.length=8,.received_ms=mock_tick,.data={71,40,40}};
     assert(power_board_accept(BOARD_CAN_2,&frame));
     motor_ticks(1,4095,true,3);

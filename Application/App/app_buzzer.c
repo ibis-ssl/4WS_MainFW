@@ -6,7 +6,7 @@
 #include "Device/buzzer.h"
 #include "Device/power_board.h"
 
-typedef enum { SILENT, STARTUP, POWER_ON, FAULT, HOT, LOW_BATTERY, CAN_LOST,
+typedef enum { SILENT, STARTUP, POWER_ON, FAULT, HOT, CRITICAL_BATTERY, LOW_BATTERY, CAN_LOST,
                VISION_LOST, STEER_UNCALIBRATED } sound_t;
 static sound_t sound;
 static uint32_t since, last_check, ready_at, vision_at;
@@ -62,7 +62,9 @@ static sound_t select_sound(uint32_t now, uint8_t mode)
         now - p.temperature_ms < 200U && (p.fet_temp > 70U || p.coil_temp[0] > 70U || p.coil_temp[1] > 70U)) {
         return HOT;
     }
-    if (app_battery_voltage(now) < 22.5f) { return LOW_BATTERY; }
+    float battery = app_battery_voltage(now);
+    if (battery <= 21.0f) { return CRITICAL_BATTERY; }
+    if (battery < 22.5f) { return LOW_BATTERY; }
     if (mode <= 2 && ready && now - ready_at >= 200U) {
         if (!power_board_battery_fresh(now) || !app_motor_links_fresh(now)) { return CAN_LOST; }
         if (vision != SILENT) { return vision; }
@@ -80,7 +82,13 @@ static sound_t select_sound(uint32_t now, uint8_t mode)
 static uint16_t tone(uint32_t elapsed)
 {
     static const uint16_t notes[] = {1046, 1174, 1046, 1174, 1318, 1396};
-    switch (sound) {
+    /* 21 V以下では1秒ごとに低電圧音と異常音を発音から開始する。 */
+    sound_t pattern = sound;
+    if (pattern == CRITICAL_BATTERY) {
+        pattern = elapsed % 2000U < 1000U ? LOW_BATTERY : FAULT;
+        elapsed %= 1000U;
+    }
+    switch (pattern) {
     case STARTUP: return notes[2 + elapsed / 50U];
     case POWER_ON: return notes[elapsed / 50U];
     case FAULT: return elapsed % 84U < 42U ? 2200 : 0;
