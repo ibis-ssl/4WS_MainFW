@@ -133,6 +133,25 @@ void HAL_DMA_IRQHandler(DMA_HandleTypeDef *);
 typedef struct { DMA_HandleTypeDef *hdmatx, *hdmarx; uint32_t ErrorCode; } UART_HandleTypeDef;
 extern UART_HandleTypeDef huart4, hlpuart1;
 void NVIC_SystemReset(void);
+typedef struct { uint32_t APB1ENR1, CSR; } mock_rcc_t;
+typedef struct { uint32_t CR1; } mock_pwr_t;
+typedef struct { uint32_t BKP2R; } mock_tamp_t;
+extern mock_rcc_t mock_rcc;
+extern mock_pwr_t mock_pwr;
+extern mock_tamp_t mock_tamp;
+#define RCC (&mock_rcc)
+#define PWR (&mock_pwr)
+#define TAMP (&mock_tamp)
+#define RCC_APB1ENR1_PWREN 1U
+#define RCC_APB1ENR1_RTCAPBEN 2U
+#define PWR_CR1_DBP 1U
+#define RCC_CSR_RMVF 1U
+#define RCC_CSR_SFTRSTF 2U
+#define RCC_CSR_BORRSTF 4U
+#define RCC_CSR_IWDGRSTF 8U
+#define RCC_CSR_WWDGRSTF 16U
+#define RCC_CSR_LPWRRSTF 32U
+#define RCC_CSR_OBLRSTF 64U
 #define HAL_UART_ERROR_PE 1U
 #define HAL_UART_ERROR_NE 2U
 #define HAL_UART_ERROR_FE 4U

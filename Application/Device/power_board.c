@@ -7,6 +7,7 @@ static enum { SUPPLY_OFF, SUPPLY_ARMING, SUPPLY_ON } supply;
 static uint32_t requested_ms, kick_at;
 static uint8_t configured;
 static bool immediate_off, high_voltage_fault, test_charging, kick_pending;
+static bool check_existing_supply;
 
 static bool send_kicker(const uint8_t data[8])
 {
@@ -37,8 +38,9 @@ uint8_t power_board_request_reset(void)
 
 void power_board_reconfigure(void) { configured = 0; }
 
-void power_board_supply_start(uint32_t now)
+void power_board_supply_start(uint32_t now, bool link_reset)
 {
+    check_existing_supply = link_reset;
     supply = SUPPLY_OFF;
     requested_ms = now;
     immediate_off = true;
@@ -111,6 +113,17 @@ void power_board_supply_process(uint32_t now, bool allowed)
         kick_pending = false;
     }
     bool on = allowed && !power_board_supply_fault();
+    /* 充電停止も給電タイマーを解除する。Main単独再起動時だけ、新しい0x244で
+     * 通常給電中かつ昇圧・キック・充電許可なしと確認できればPowerOnを継続する。 */
+    if (check_existing_supply) {
+        const power_board_status_t *s = &statuses[POWER_BOARD_CAN_BUS];
+        bool current = s->flags_valid && now - s->flags_ms < 50U;
+        if (on && !current && now - requested_ms < 50U) { return; }
+        check_existing_supply = false;
+        if (on && current && (s->flags & 0x1FU) == 0x18U) {
+            supply = SUPPLY_ARMING;
+        }
+    }
     uint8_t data[8];
     if (!on && supply != SUPPLY_OFF) {
         power_board_test_stop();

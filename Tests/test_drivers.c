@@ -15,6 +15,7 @@
 #include "Device/power_board.h"
 #include "App/app.h"
 #include "App/app_board_reset.h"
+#include "Board/board_time.h"
 #include "App/app_steer_update.h"
 #include "App/app_control.h"
 #include "App/app_motor_debug.h"
@@ -46,8 +47,11 @@ TIM_TypeDef mock_tim6;
 mock_core_debug_t mock_core_debug;
 mock_dwt_t mock_dwt;
 static unsigned reset_count;
+mock_rcc_t mock_rcc;
+mock_pwr_t mock_pwr;
+mock_tamp_t mock_tamp;
 static bool fail_cm4_dma;
-void NVIC_SystemReset(void) { ++reset_count; }
+void NVIC_SystemReset(void) { ++reset_count; mock_rcc.CSR = RCC_CSR_SFTRSTF; }
 static uint32_t irq_priorities[MOCK_IRQ_COUNT], uart_transfers;
 void TIM6_DAC_IRQHandler(void);
 static FDCAN_GlobalTypeDef can_regs[2];
@@ -359,7 +363,7 @@ static void test_power_supply(void)
     assert(board_can_init());
     const uint8_t off[8] = {0}, on[8] = {0,1}, standby[8] = {1,0,200};
     const uint32_t start = UINT32_MAX - 30U;
-    power_board_supply_start(start);
+    power_board_supply_start(start, false);
     can_free[1] = 3;
     power_board_supply_process(start, false);
     assert(sent[1][0].id == 0x010U && memcmp(sent[1][0].data, off, 8) == 0);
@@ -2358,7 +2362,51 @@ static void test_disconnect(bool overcurrent)
     motor_ticks(1,4095,true,3);
     if (overcurrent) {
         assert(!reset_count && app_motor_debug_status()==MOTOR_DEBUG_FAULT && !power_board_supply_on());
-    } else { assert(reset_count==1); }
+    } else {
+        assert(reset_count==1 && board_take_link_reset());
+        assert(!board_take_link_reset());
+    }
+}
+
+static void test_link_restart(bool fault, int flags)
+{
+    /* バックアップ領域に理由が残っていても電源投入・外部リセットでは再利用しない。 */
+    board_reset_for_link_loss();
+    mock_rcc.CSR |= RCC_CSR_BORRSTF;
+    assert(!board_take_link_reset());
+    board_reset_for_link_loss();
+    mock_rcc.CSR = 0;
+    assert(!board_take_link_reset());
+    board_reset_for_link_loss();
+    startup_fault = fault;
+    assert(app_init());
+    assert(!board_take_link_reset());
+    motor_ticks(9,4095,true,3);
+    if (flags >= 0) { inject(1,0x244U,(const uint8_t[8]){(uint8_t)flags}); }
+    motor_ticks(991,4095,true,3);
+    assert(!latest_tx(1,0x001U));
+    assert(!count_reset_tx(0,0x5E0U) && !count_reset_tx(1,0x5D0U));
+    assert_stop(0); assert_stop(1);
+    assert(app_board_reset_status() == (fault ? BOARD_RESET_FAILED : BOARD_RESET_READY));
+    assert(power_board_supply_on() == !fault);
+    if (fault) {
+        assert(latest_tx(1,0x010U)->data[1] == 0);
+        return;
+    }
+    assert((latest_tx(1,0x110U) != NULL) == (flags != 0x18));
+    for (unsigned int i=0; i<can_sent_count[1]; ++i) {
+        const board_can_frame_t *f = &sent[1][i];
+        if (f->id==0x010U && f->data[0]==0) { assert(f->data[1]==1); }
+    }
+    motor_debug_status_t s = app_motor_debug_snapshot(mock_tick);
+    for (unsigned int i=0; i<4; ++i) {
+        assert(s.axes[i].cal_fresh && s.axes[i].steer_initialized);
+        assert(!s.axes[i].drive_command_ma);
+    }
+    /* Main側で完了扱いを固定せず、基板からの未完了通知も反映する。 */
+    mock_g3_uncalibrated = true;
+    motor_ticks(10,4095,true,3);
+    assert(app_motor_steer_needs_init(mock_tick));
 }
 
 static void test_hot_drive_stop(void)
@@ -2989,6 +3037,10 @@ int main(int argc, char **argv)
     if (argc>1 && strcmp(argv[1],"upper-oled")==0) { test_upper_oled(); puts("PASS: SW7, RTT priority, firmware IDs and OLED pages"); return 0; }
     if (argc>1 && strcmp(argv[1],"link-diag")==0) { test_link_diagnostics(); puts("PASS: J13 link diagnostics"); return 0; }
     if (argc>1 && strcmp(argv[1],"disconnect")==0) { test_disconnect(false); puts("PASS: J13 reset"); return 0; }
+    if (argc>1 && strcmp(argv[1],"link-restart")==0) { test_link_restart(false,0x18); puts("PASS: J13 Main-only restart"); return 0; }
+    if (argc>1 && strcmp(argv[1],"link-fault")==0) { test_link_restart(true,0x18); puts("PASS: J13 restart with steering fault"); return 0; }
+    if (argc>1 && strcmp(argv[1],"link-missing")==0) { test_link_restart(false,-1); puts("PASS: J13 restart without power flags"); return 0; }
+    if (argc>1 && strcmp(argv[1],"link-charge")==0) { test_link_restart(false,0x1c); puts("PASS: J13 restart stops charging"); return 0; }
     if (argc>1 && strcmp(argv[1],"overcurrent")==0) { test_disconnect(true); puts("PASS: overcurrent latch"); return 0; }
     if (argc>1 && strcmp(argv[1],"hot-drive")==0) { test_hot_drive_stop(); puts("PASS: heat stops running wheels"); return 0; }
     if (argc>1 && strcmp(argv[1],"heat")==0) { test_motor_heat(); puts("PASS: motor heat latch"); return 0; }

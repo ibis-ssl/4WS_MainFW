@@ -30,14 +30,15 @@
 
 bool app_init(void)
 {
+    bool link_reset = board_take_link_reset();
     board_debug_rtt_init();
     if (!board_debug_uart_init() || !board_user_adc_init() || !board_can_init() || !board_buzzer_init()) {
         return false;
     }
     uint32_t now = board_millis();
     app_debug_uart_init(now);
-    app_board_reset_start(now);
-    power_board_supply_start(now);
+    app_board_reset_start(now, link_reset);
+    power_board_supply_start(now, link_reset);
     app_power_features_start(now);
     app_oled_pages_init();
     app_upper_input_init();
@@ -102,7 +103,7 @@ void app_process(void)
             !app_motor_debug_idle() || !app_power_features_bench_idle() ||
             app_upper_input_read(now).source == UPPER_RTT)) {
         buzzer_stop();
-        board_system_reset();
+        board_reset_for_link_loss();
         return;
     }
     app_buzzer_process(now, mode, updating);

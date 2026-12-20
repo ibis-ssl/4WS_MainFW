@@ -55,7 +55,8 @@ subprocess.run([str(exe), 'power'], check=True, cwd=out)
 subprocess.run([str(exe), 'power-bench'], check=True, cwd=out)
 subprocess.run([str(exe), 'oled-groups'], check=True, cwd=out)
 subprocess.run([str(exe), 'upper-oled'], check=True, cwd=out)
-for case in ('link-diag', 'diagnostics', 'heat', 'hot-drive', 'disconnect', 'overcurrent'):
+for case in ('link-diag', 'diagnostics', 'heat', 'hot-drive', 'disconnect', 'overcurrent',
+             'link-restart', 'link-fault', 'link-missing', 'link-charge'):
     subprocess.run([str(exe), case], check=True, cwd=out)
 subprocess.run([str(exe), 'cm4-uart'], check=True, cwd=out)
 subprocess.run([str(exe), 'rtt-buttons'], check=True, cwd=out)

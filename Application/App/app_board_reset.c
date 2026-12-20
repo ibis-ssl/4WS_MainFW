@@ -1,4 +1,4 @@
-/* Mainの起動時だけ、電源と2枚のステア基板を再起動し、走行出力を0 Aにする。 */
+/* 起動時に出力を停止して周辺基板を確認する。J13通信断の再起動では周辺をリセットしない。 */
 #include "App/app_board_reset.h"
 #include "Device/power_board.h"
 #include "Protocol/atlas_motor_packet.h"
@@ -23,10 +23,11 @@ typedef struct {
 static board_reset_t boards[BOARD_CAN_COUNT];
 static app_board_reset_status_t status;
 static uint32_t started_at, power_at;
-static bool power_submitted;
+static bool power_submitted, main_only;
 
-void app_board_reset_start(uint32_t now)
+void app_board_reset_start(uint32_t now, bool link_reset)
 {
+    main_only = link_reset;
     started_at = now;
     power_submitted = false;
     status = BOARD_RESET_PENDING;
@@ -73,7 +74,7 @@ bool app_board_reset_steer_offset(board_can_bus_t bus, uint8_t *offset)
 
 bool app_board_reset_power_allowed(uint32_t now)
 {
-    return status != BOARD_RESET_FAILED && power_submitted && now - power_at >= POWER_SETTLE_MS &&
+    return status != BOARD_RESET_FAILED && power_submitted && (main_only || now - power_at >= POWER_SETTLE_MS) &&
            boards[BOARD_CAN_1].phase <= BOARD_DONE && boards[BOARD_CAN_2].phase <= BOARD_DONE &&
            boards[BOARD_CAN_1].zero_submitted && boards[BOARD_CAN_1].coast_submitted &&
            boards[BOARD_CAN_2].zero_submitted && boards[BOARD_CAN_2].coast_submitted;
@@ -122,7 +123,7 @@ void app_board_reset_accept(board_can_bus_t bus, const board_can_frame_t *frame)
     case WAIT_ID:
         if (atlas_decode_rpc(frame->data, ATLAS_BOARD, RPC_TAG, board->sequence, &value) &&
             value == (unsigned int)bus) {
-            board->phase = SEND_RESET;
+            board->phase = main_only ? CHECK_BOARD : SEND_RESET;
         }
         break;
     case WAIT_RESET_ACK:
@@ -203,7 +204,7 @@ void app_board_reset_process(uint32_t now)
         }
     }
     if (!power_submitted && boards[POWER_BOARD_CAN_BUS].zero_submitted && boards[POWER_BOARD_CAN_BUS].coast_submitted) {
-        power_submitted = power_board_request_reset() != 0U;
+        power_submitted = main_only || power_board_request_reset() != 0U;
         power_at = now;
     }
     if (!power_submitted || now - power_at < POWER_SETTLE_MS) { return; }

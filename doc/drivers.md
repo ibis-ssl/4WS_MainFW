@@ -4,7 +4,7 @@
 
 2026-09-13のユーザー指定に基づき、Classic CAN転送、旧電源基板通信、UART4デバッグ、Hz指定ブザー、旧HWと同じADCユーザーSWを実装した。2026-10-08にはOrion形式のCAN受信解析、ICM-20602取得、SH1106表示を追加した。Atlas/C610のボタン操作は[モーターデバッグ](atlas_bringup.md#モーターデバッグの操作)、キッカーと旧CANドリブラーは[電源基板の操作](power_bringup.md)を参照する。ESC PWMの出力は未実装。
 
-`main()`のUSER CODEから`app_init()`、メインループから`app_process()`を呼ぶ。起動時はUART4受信、ADC取得、両CANの受信を開始し、ブザーはCCR=0の停止状態にする。IMU取得の状態初期化・OLED検出後、TIM6の500 Hz制御IRQを開始する。UART状態表示は100 ms間隔。電源リセットは[起動時の周辺基板リセット](atlas_bringup.md#起動時の周辺基板リセット)で送信し、給電許可後に保護値が自動送信される。PowerOn／Offの周期は20 ms。基礎ドライバの初期化失敗は`Error_Handler()`へ伝え、IMU・OLEDの非接続や失敗はmainで再試行する。
+`main()`のUSER CODEから`app_init()`、メインループから`app_process()`を呼ぶ。起動時はUART4受信、ADC取得、両CANの受信を開始し、ブザーはCCR=0の停止状態にする。IMU取得の状態初期化・OLED検出後、TIM6の500 Hz制御IRQを開始する。UART状態表示は100 ms間隔。J13通信断による自動再起動を除き、電源リセットは[起動時の周辺基板リセット](atlas_bringup.md#起動時の周辺基板リセット)で送信し、給電許可後に保護値が自動送信される。PowerOn／Offの周期は20 ms。基礎ドライバの初期化失敗は`Error_Handler()`へ伝え、IMU・OLEDの非接続や失敗はmainで再試行する。
 
 ## LEDの状態表示
 
