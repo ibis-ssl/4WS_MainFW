@@ -17,7 +17,7 @@ typedef enum { WAIT_OFF, IDENTIFY, ENTER, WAIT_BOOT, BEGIN_FLASH, IMAGE_CRC, OPE
 static power_update_status_t status;
 static uint8_t *const block = app_update_buffer.power;
 static uint32_t last_host, sent_ms, rolling_crc, block_crc, version_build, version_crc;
-static uint8_t session, token, retries, block_retries, frame_index, safe_off_samples;
+static uint8_t session, token, retries, block_retries, frame_index, safe_off_samples, entries;
 static bool awaiting, boot_entered, version_seen, verified_version, application_alive;
 
 static uint32_t get32(const uint8_t *p)
@@ -127,6 +127,7 @@ bool app_power_update_commit(uint32_t now)
         fail(2); return false;
     }
     safe_off_samples = 0;
+    entries = 0;
     /* 復旧時もOFFフレームでブート側の状態応答を取り直す。 */
     advance(WAIT_OFF);
     return true;
@@ -151,7 +152,7 @@ static uint8_t opcode(step_t step)
 
 static void retry_block(void)
 {
-    if (++block_retries >= 4U) { fail(4); }
+    if (++block_retries >= 12U) { fail(4); }
     else { advance(OPEN_BLOCK); }
 }
 
@@ -191,6 +192,7 @@ bool app_power_update_accept(board_can_bus_t bus, const board_can_frame_t *frame
         return true;
     }
     if (frame->id != REPLY_ID) { return false; }
+    if (step == ENTER || step == SEND_DATA || step == IDENTIFY || step == CHECK_APP) return true;
     if (status.state != POWER_UP_RUNNING || !awaiting || frame->data[2] != NODE || frame->data[3] != token ||
         frame->data[0] != (uint8_t)(opcode(step) | 0x80U)) { return true; }
     uint32_t value = get32(frame->data + 4);
@@ -227,7 +229,7 @@ static bool send_step(step_t step)
     }
     if (step == ENTER) {
         const uint8_t data[8] = {'O','F','W','U','P',NODE,0,session};
-        return board_can_send_immediate(POWER_BOARD_CAN_BUS, 0x600U, data, 8);
+        return board_can_send_tracked(POWER_BOARD_CAN_BUS, 0x600U, data);
     }
     uint32_t argument = step == BEGIN_FLASH ? status.size : step == IMAGE_CRC ? status.crc :
                         step == OPEN_BLOCK ? status.written : step == CLOSE_BLOCK ? block_crc : 0U;
@@ -257,17 +259,45 @@ void app_power_update_process(uint32_t now)
         power_board_reconfigure();
         return;
     }
-    if (step == SEND_DATA) {
-        if (now - sent_ms < 1U) { return; }
-        if (now - sent_ms >= 1000U) { fail(1); return; }
+    if (step == ENTER || step == SEND_DATA) {
+        /* 自動再送が無効なため、FIFOへの登録後に実際の送信結果を確認する。 */
+        uint32_t elapsed = now - sent_ms;
+        if (elapsed >= 1000U) { fail(1); return; }
+        if (awaiting) {
+            bool sent = board_can_tracked_sent(POWER_BOARD_CAN_BUS);
+            bool unsent = !sent && board_can_tracked_unsent(POWER_BOARD_CAN_BUS);
+            if (!sent && !unsent && elapsed < 8U) return;
+            awaiting = false;
+            if (step == ENTER && !unsent) {
+                advance(WAIT_BOOT);
+                return;
+            }
+            if (sent) {
+                retries = 0;
+                if (++frame_index * 7U >= status.staged) { advance(CLOSE_BLOCK); return; }
+            } else if (retries >= 12U) { fail(1); return; }
+        }
+        uint32_t phase = token + block_retries * 13U + frame_index * 7U;
+        uint32_t delay = retries ? 1U + (phase + retries * 3U) % 5U : 1U + (phase % 11U == 0U);
+        if (elapsed < delay) return;
+        if (step == ENTER) {
+            if (entries >= 12U) { fail(1); return; }
+            if (send_step(step)) {
+                ++entries;
+                ++retries;
+                boot_entered = awaiting = true;
+                sent_ms = now;
+            }
+            return;
+        }
         uint8_t data[8] = {token, 255, 255, 255, 255, 255, 255, 255};
         uint32_t pos = (uint32_t)frame_index * 7U;
         uint32_t remaining = status.staged - pos;
         memcpy(data + 1, block + pos, remaining < 7U ? remaining : 7U);
-        if (board_can_send_immediate(POWER_BOARD_CAN_BUS, (uint16_t)(DATA_ID + frame_index), data, 8)) {
+        if (board_can_send_tracked(POWER_BOARD_CAN_BUS, (uint16_t)(DATA_ID + frame_index), data)) {
             sent_ms = now;
-            frame_index++;
-            if (remaining <= 7U) { advance(CLOSE_BLOCK); }
+            ++retries;
+            awaiting = true;
         }
         return;
     }
@@ -277,6 +307,11 @@ void app_power_update_process(uint32_t now)
     if (awaiting) {
         uint32_t timeout = step == BEGIN_FLASH ? 10000U : step == FINAL ? 5000U : 400U;
         if (now - sent_ms < timeout) { return; }
+        if (step == WAIT_BOOT && entries < 12U) {
+            sent_ms = now;
+            advance(ENTER);
+            return;
+        }
         if (step == CLOSE_BLOCK) { advance(CHECK_OFFSET); return; }
         if (step == RESTART) {
             advance(CHECK_APP); sent_ms = now;
@@ -289,7 +324,6 @@ void app_power_update_process(uint32_t now)
     if (step == IDENTIFY && now - last_host >= 5000U) { fail(1); return; }
     if (send_step(step)) {
         sent_ms = now;
-        if (step == ENTER) { boot_entered = true; advance(WAIT_BOOT); return; }
         awaiting = true;
         retries++;
     }

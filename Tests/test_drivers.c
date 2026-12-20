@@ -2165,11 +2165,12 @@ static void test_power_firmware(void)
     uint32_t received = 0, frame_count = 0;
     bool entered = false, restart = false, missed_response = false, finalized = false;
     unsigned int off_replies = 0;
+    unsigned int entry_attempts = 0, data_drops = 0, block_losses = 0;
     unsigned int cursor = can_sent_count[1];
     assert(app_power_update_begin(sizeof(image), crc, 0x12345678U, mock_tick));
     assert(app_power_update_stage(0, image, 896, mock_tick) && app_power_update_commit(mock_tick));
     assert(!app_steer_update_begin(1, 0x18000U, 0, mock_tick));
-    for (unsigned int t = 0; t < 3000 && app_power_update_locked(); ++t) {
+    for (unsigned int t = 0; t < 6000 && app_power_update_locked(); ++t) {
         mock_tick++;
         can_free[0] = can_free[1] = 3;
         power_update_status_t s = app_power_update_status();
@@ -2190,10 +2191,22 @@ static void test_power_firmware(void)
             if (tx->id == 0x611) { memcpy(response, version, 8); reply_id = 0x6c4; }
             if (tx->id == 0x600) {
                 assert(!entered && off_replies >= 4U && memcmp(tx->data,"OFWUP",5)==0 && tx->data[5]==100);
+                if (++entry_attempts == 1) {
+                    can_regs[1].TXBTO=0; can_regs[1].TXBCF=latest_buffer[1];
+                    continue;
+                }
+                can_regs[1].TXBTO=latest_buffer[1]; can_regs[1].TXBCF=0;
+                if (entry_attempts == 2) continue;
                 entered = true;
             }
             if (tx->id >= 0x480 && tx->id <= 0x4ff) {
                 assert(entered && tx->id == 0x480U + frame_count);
+                if (frame_count == 13 && data_drops < 6) {
+                    ++data_drops;
+                    can_regs[1].TXBTO=0; can_regs[1].TXBCF=latest_buffer[1];
+                    continue;
+                }
+                can_regs[1].TXBTO=latest_buffer[1]; can_regs[1].TXBCF=0;
                 for (unsigned int i = 0; i < 7U; ++i) {
                     uint32_t at = received + frame_count * 7U + i;
                     assert(tx->data[1U + i] == (at < sizeof(image) ? image[at] : 0xff));
@@ -2201,6 +2214,7 @@ static void test_power_firmware(void)
                 frame_count++;
             }
             if (tx->id == 0x610) {
+                if (!entered && entry_attempts == 2 && tx->data[0] == 1) continue;
                 assert(entered && tx->data[1] == 100);
                 reply_id = 0x6b4;
                 response[0] = tx->data[0] | 0x80U; response[2] = 100; response[3] = tx->data[2];
@@ -2212,6 +2226,7 @@ static void test_power_firmware(void)
                 case 5:
                     assert(frame_count == (received ? 24U : 128U));
                     assert(power_word(tx->data+4) == (received ? 0xe0b6041dU : 0x28062212U));
+                    if (block_losses < 5) { ++block_losses; response[1]=3; break; }
                     received = received ? sizeof(image) : 896U;
                     if (!missed_response) { missed_response = true; reply_id = 0; }
                     value = received; break;
@@ -2228,6 +2243,7 @@ static void test_power_firmware(void)
         rx_position[1] = 0;
     }
     assert(entered && missed_response && restart && finalized);
+    assert(entry_attempts == 3 && data_drops == 6 && block_losses == 5);
     assert(app_power_update_status().state == POWER_UP_DONE && app_power_update_status().written == sizeof(image));
 }
 
