@@ -88,6 +88,13 @@ static float manual_vx, manual_vy, manual_omega;
 /* 反転完了時に残った最大偏差から再加速の初期制限を決める。 */
 static float edge_reduction;
 static uint32_t edge_release_ms;
+static enum { TRACKING, BRAKING_EDGE, TURNING_EDGE } edge_phase;
+static float edge_target[4];
+static bool edge_feasible, edge_distribute, unwind_active;
+static float edge_start_angle[4];
+static bool edge_watch, edge_stalled;
+static uint32_t edge_aligned_ms;
+static int32_t unwind_heading;
 static int32_t last_heading_mrad;
 static uint32_t heading_change_ms;
 static bool heading_moving;
@@ -905,14 +912,24 @@ static bool agile_targets(const upper_input_t *in, const manual_vec_t h[4], cons
 {
     float previous[4];
     float load[4], lo[4], hi[4], arm[4], f[4] = {0};
-    /* 巻き戻しは速度ゼロ指令の静止時だけ。旋回補正や減速を優先する。 */
-    bool unwind = in->unwind && in->strategy == 1 && in->speed_mm_s == 0 &&
-        hypotf(manual_vx, manual_vy) < 0.01f && fabsf(manual_omega) < 0.05f &&
-        fabsf(manual_omega + alpha*dt) < 0.05f;
-    for (unsigned i = 0; i < 4; ++i) {
-        if (wheels[i].rpm_unconfirmed || fabsf((float)wheels[i].feedback.rpm) > 175) { unwind = false; }
+    /* 静止判定は開始時だけ。継続中の受動回転には駆動電流を出さない。 */
+    bool unwind = in->unwind && in->strategy == 1 && in->speed_mm_s == 0;
+    if (unwind && !unwind_active) {
+        unwind = hypotf(manual_vx, manual_vy) < 0.01f && fabsf(manual_omega) < 0.05f &&
+            fabsf(manual_omega + alpha*dt) < 0.05f;
+        for (unsigned i = 0; i < 4; ++i) {
+            if (wheels[i].rpm_unconfirmed || abs(wheels[i].feedback.rpm) > 175) { unwind = false; }
+        }
+        unwind_heading = in->heading_mrad;
     }
-    if (unwind) { response = 0; }
+    unwind_active = unwind = unwind && unwind_heading == in->heading_mrad;
+    if (unwind) {
+        response = 0;
+        manual_vx = manual_vy = manual_omega = 0;
+        rx = ry = 0;
+    }
+    bool distribute = in->strategy == 1 && !unwind && (edge_phase == TURNING_EDGE || edge_distribute);
+    float penalty[4] = {0};
     float g = in->agility / 255.0f, yaw = 1.0f + in->yaw_priority / 255.0f;
     float omega = manual_omega + alpha * dt;
     float speed = hypotf(vx, vy);
@@ -956,6 +973,12 @@ static bool agile_targets(const upper_input_t *in, const manual_vec_t h[4], cons
         float friction = manual_floor_friction * load[i];
         float pos = manual_wheel_force_per_amp(rpm < 0);
         float neg = manual_wheel_force_per_amp(rpm > 0);
+        if (distribute) {
+            /* 各輪の要求加速度に直交する成分が大きいほど他輪へ配分する。 */
+            float dx = ax - alpha*manual_y[i], dy = ay + alpha*manual_x[i];
+            float side = dx*h[i].y - dy*h[i].x;
+            penalty[i] = 3.0f*side*side/(dx*dx+dy*dy+0.0001f);
+        }
         hi[i] = fminf(friction, pos * (rpm < 0 ? manual_current_limit : motor[i]));
         lo[i] = -fminf(friction, neg * (rpm > 0 ? manual_current_limit : motor[i]));
         /* 荷重による配分上限に速度補正用の余裕を加える。駆動時の電圧上限は維持する。 */
@@ -973,7 +996,7 @@ static bool agile_targets(const upper_input_t *in, const manual_vec_t h[4], cons
         }
         if (pass == 24) { break; }
         for (unsigned i = 0; i < 4; ++i) {
-            float loss = (0.025f + 0.3f*(1-g)) / fmaxf(load[i], 0.25f);
+            float loss = (0.025f + 0.3f*(1-g)) / fmaxf(load[i], 0.25f) + penalty[i];
             float grad = ex*h[i].x + ey*h[i].y + yaw*ez*arm[i] + loss*f[i];
             f[i] = fminf(hi[i], fmaxf(lo[i], f[i]-0.047f*grad));
         }
@@ -996,6 +1019,13 @@ static bool agile_targets(const upper_input_t *in, const manual_vec_t h[4], cons
     float side = fabsf(residual)/(norm2+0.0001f);
     /* 高機動時は横力を一部許容する。前進力が小さい場合は横力の許容量も絞る。 */
     float progress = 1 + (tx*ex+ty*ey)/(norm2+0.0001f);
+    /* ez はモーメント残差を50 mmの腕で力に換算した値。 */
+    float moment2 = tz*tz;
+    bool translation_ok = norm2 > .01f && progress >= .75f &&
+        fabsf(tx*ey-ty*ex) <= .15f*norm2 && ez*ez <= .0144f*(norm2+moment2);
+    bool rotation_ok = moment2 > .01f && tz*(tz+ez) >= .75f*moment2 &&
+        ex*ex+ey*ey <= .0225f*moment2;
+    edge_feasible = distribute && (braking ? rotation_ok : translation_ok);
     float leak = side/(0.12f + g*(0.28f + 0.20f*g)*fminf(1, fmaxf(0, progress/0.65f)));
     float gate = fmaxf(0, 1-leak*leak);
     if (ax*manual_vx + ay*manual_vy >= 0) { gate *= align + g*(1-align); }
@@ -1031,6 +1061,7 @@ static bool agile_targets(const upper_input_t *in, const manual_vec_t h[4], cons
         wheel_t *w = &wheels[i];
         manual_vec_t v = manual_wheel_velocity(manual_vx, manual_vy, manual_omega, i);
         w->manual_rpm = (v.x*h[i].x + v.y*h[i].y) * rpm_per_mps;
+        float projected = w->manual_rpm;
         if (response > 0) {
             float rpm, alignment;
             steer_range_t *range = &steering[i/2].range[i%2];
@@ -1041,6 +1072,7 @@ static bool agile_targets(const upper_input_t *in, const manual_vec_t h[4], cons
                 rpm = rpm*w->manual_rpm > 0 ? copysignf(fminf(fabsf(rpm),fabsf(w->manual_rpm)),rpm) : 0;
             }
             w->manual_rpm = response*rpm + (1-response)*w->manual_rpm;
+            if (distribute) { w->manual_rpm = projected; }
         }
         w->manual_ff = gate*f[i]/manual_wheel_force_per_amp(w->feedback.rpm*f[i] < 0);
         if (w->manual_rpm*w->feedback.rpm < 0 &&
@@ -1342,13 +1374,15 @@ static bool plan_targets(const upper_input_t *input, float dt, float battery_vol
 }
 
 /* 操舵端での反転は全輪を同じ比率で減速してから行う。確定した舵角は整列まで保持する。 */
-static enum { TRACKING, BRAKING_EDGE, TURNING_EDGE } edge_phase;
-static float edge_target[4];
 
 static bool manual_targets(const upper_input_t *in, float dt, float voltage, float measured, uint32_t now)
 {
     bool automatic = in->pad_polar && (!agile_active || (in->strategy <= 1 && (!in->unwind || edge_phase != TRACKING)));
     if (!automatic) { edge_phase = TRACKING; edge_reduction = 0; }
+    edge_feasible = false;
+    edge_stalled = false;
+    if (!automatic || now-edge_release_ms >= 200U) { edge_distribute = false; }
+    if (!edge_distribute || edge_phase != TRACKING) { edge_watch = false; }
     float previous[4], rpm[4];
     float vx = manual_vx, vy = manual_vy, omega = manual_omega;
     for (unsigned i=0; i<4; ++i) {
@@ -1356,10 +1390,12 @@ static bool manual_targets(const upper_input_t *in, float dt, float voltage, flo
         rpm[i] = wheels[i].manual_rpm;
     }
     if (!plan_targets(in, dt, voltage, measured, now)) { return false; }
+    if (unwind_active) { edge_phase = TRACKING; edge_distribute = false; return true; }
     if (!automatic) { return true; }
     float peak = 0;
     bool slow = true;
     float max_error = 0;
+    float sum_error2 = 0;
     for (unsigned i=0; i<4; ++i) {
         steer_range_t *r = &steering[i/2].range[i%2];
         float remaining = fminf(previous[i]-r->lower_mrad, r->upper_mrad-previous[i]);
@@ -1372,7 +1408,24 @@ static bool manual_targets(const upper_input_t *in, float dt, float voltage, flo
         peak = fmaxf(peak, fabsf(rpm[i]));
         if (wheels[i].rpm_unconfirmed || abs(wheels[i].feedback.rpm) > 175) { slow = false; }
     }
-    if (edge_phase == TRACKING) { return true; }
+    if (edge_phase == TRACKING) {
+        if (edge_watch) {
+            unsigned lagging = 0;
+            for (unsigned i=0; i<4; ++i) {
+                steering_t *board = &steering[i/2];
+                float actual = board->axes[i%2].angle_mrad;
+                if (fabsf(actual-edge_start_angle[i]) > 17.4533f) { edge_watch = false; }
+                if (fabsf(actual-board->range[i%2].target_mrad) > 87.2665f) { ++lagging; }
+            }
+            /* 再発進から100 ms経過しても全軸が1度以内しか動かず、複数軸で追従できない。 */
+            if (lagging < 2) { edge_aligned_ms = now; }
+            if (edge_watch && now-edge_aligned_ms >= 100U) {
+                edge_stalled = true;
+                return false;
+            }
+        }
+        return true;
+    }
     float brake = fminf(6, manual_brake_ratio*in->manual_accel_mm_s2*.001f);
     float scale = peak > 0 ? fmaxf(0, 1-brake*dt*rpm_per_mps/peak) : 0;
     if (scale == 0 && slow) { edge_phase = TURNING_EDGE; }
@@ -1383,14 +1436,27 @@ static bool manual_targets(const upper_input_t *in, float dt, float voltage, flo
     for (unsigned i=0; i<4; ++i) {
         steering_t *board = &steering[i/2];
         board->range[i%2].target_mrad = edge_phase == TURNING_EDGE ? edge_target[i] : previous[i];
-        max_error = fmaxf(max_error, fabsf(edge_target[i]-board->axes[i%2].angle_mrad));
+        float error = edge_target[i]-board->axes[i%2].angle_mrad;
+        max_error = fmaxf(max_error, fabsf(error));
+        sum_error2 += error*error;
         wheels[i].manual_rpm = rpm[i]*scale;
         wheels[i].manual_ff = wheels[i].integral = 0;
     }
-    /* 全軸15度以内で次周期から再計画。10度以内は通常加速、15度で30%から開始。 */
+    /* Mode 5方式1では整列済みか、実舵の合力とモーメントで発進できる場合に解除する。 */
     const float full_mrad = 174.532925f, resume_mrad = 261.799388f;
-    if (edge_phase == TURNING_EDGE && max_error <= resume_mrad) {
-        edge_reduction = .7f*fmaxf(0, max_error-full_mrad)/(resume_mrad-full_mrad);
+    bool adaptive = agile_active && in->strategy == 1;
+    /* 逆向きの操舵誤差で合力の横成分だけが相殺されても、タイヤの横抵抗は残る。
+     * 4輪の二乗平均平方根を11.25度以内に制限する（1輪だけなら22.5度）。 */
+    bool ready = adaptive ? (max_error <= full_mrad || (sum_error2 <= 392.699f*392.699f && edge_feasible))
+                          : max_error <= resume_mrad;
+    if (edge_phase == TURNING_EDGE && ready) {
+        edge_distribute = adaptive && max_error > full_mrad;
+        edge_watch = edge_distribute;
+        edge_aligned_ms = now;
+        for (unsigned i=0; i<4; ++i) {
+            edge_start_angle[i] = steering[i/2].axes[i%2].angle_mrad;
+        }
+        edge_reduction = adaptive ? 0 : .7f*fmaxf(0, max_error-full_mrad)/(resume_mrad-full_mrad);
         edge_release_ms = now;
         edge_phase = TRACKING;
     }
@@ -1654,6 +1720,7 @@ static void process_manual(uint32_t now, const upper_input_t *input, const yaw_g
         manual_yaw = 0.0f;
         edge_phase = TRACKING;
         edge_reduction = 0;
+        edge_distribute = unwind_active = false;
         heading_moving = false;
         last_heading_mrad = 0;
         memset(&arc,0,sizeof arc);
@@ -1672,7 +1739,9 @@ static void process_manual(uint32_t now, const upper_input_t *input, const yaw_g
     last_drive_cycle = cycle;
     float dt = (float)elapsed / (float)APP_CONTROL_FREQUENCY_HZ;
     const char *reason = NULL;
-    if (!manual_targets(input, dt, battery, gyro->rate_rad_s, now)) { reason = "ANGLE"; }
+    if (!manual_targets(input, dt, battery, gyro->rate_rad_s, now)) {
+        reason = edge_stalled ? "STEER_STALL" : "ANGLE";
+    }
     else if (!send_steering(now) || !send_drive(now, elapsed)) { reason = "CAN_TX"; }
     if (reason != NULL) {
         manual_reason = reason;

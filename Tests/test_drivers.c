@@ -2892,7 +2892,7 @@ static int plant_loop(int argc, char **argv)
         HAL_UART_TxCpltCallback(&hlpuart1);
         motor_ticks(armed ? 2 : 20,4095,true,3);
         if (armed && app_motor_j13_state()!=J13_ACTIVE) {
-            fprintf(stderr,"J13 state=%d reason=%s\n",app_motor_j13_state(),app_motor_manual_status());
+            fprintf(stderr,"J13 state=%d reason=%s\n",app_motor_j13_state(),app_motor_manual_reason());
             return 4;
         }
         armed = true;
