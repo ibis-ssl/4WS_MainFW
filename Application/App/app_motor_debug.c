@@ -909,6 +909,19 @@ static bool reference_wheel(steer_range_t *range, manual_vec_t ref, float actual
     return true;
 }
 
+/* 端から20度未満で、同じ基準角から90度を超えて動く場合を反転とする。 */
+static bool edge_crossing(const steer_range_t *range, float from, float target)
+{
+    return fminf(from-range->lower_mrad, range->upper_mrad-from) < 349.066f &&
+           fabsf(target-from) > 1570.797f;
+}
+
+/* 直前目標で判定できた反転は、追従遅れや実舵の揺れで取り消さない。 */
+static bool rolling_crossing(const steer_range_t *range, float previous, float actual, float target)
+{
+    return edge_crossing(range, previous, target) || edge_crossing(range, actual, target);
+}
+
 static bool agile_targets(const upper_input_t *in, const manual_vec_t h[4], const float motor[4],
                           float ax, float ay, float alpha, float rx, float ry, float dt, float limit,
                           float vx, float vy, float goal_x, float goal_y, bool braking, float curve, float response)
@@ -968,8 +981,7 @@ static bool agile_targets(const upper_input_t *in, const manual_vec_t h[4], cons
         /* 端で180度違う候補を途中角へ補間すると、反転を検知する前に横向きになる。 */
         bool crossing = in->strategy == 1 && !unwind &&
             ((rolling.turning|rolling.pending) & (1U<<i) ||
-             (fminf(actual-range->lower_mrad, range->upper_mrad-actual) < 349.066f &&
-              fabsf(target-actual) > 1570.797f));
+             rolling_crossing(range, previous[i], actual, target));
         if (response < 1 && in->strategy == 1 && !unwind && in->speed_mm_s>0 && !crossing) {
             target = arc_steer(i,range->target_mrad,target,g,hypotf(manual_vx,manual_vy),dt);
         } else { arc.steer_rate[i] = 0; }
@@ -1398,11 +1410,10 @@ static bool rolling_targets(const float previous[4], uint32_t now)
         steer_range_t *r = &board->range[i%2];
         float actual = board->axes[i%2].angle_mrad;
         float error = fabsf(r->target_mrad-actual);
-        float margin = fminf(actual-r->lower_mrad, r->upper_mrad-actual);
         uint8_t bit = 1U << i;
         if ((rolling.turning & bit) && error > 436.332f) {
             turning |= bit;
-        } else if (margin < 349.066f && error > 1570.797f) {
+        } else if (rolling_crossing(r, previous[i], actual, r->target_mrad)) {
             pending |= bit;
         }
         peak = fmaxf(peak, abs(wheels[i].feedback.rpm));
@@ -1467,9 +1478,7 @@ static bool manual_targets(const upper_input_t *in, float dt, float voltage, flo
     float max_error = 0;
     for (unsigned i=0; i<4; ++i) {
         steer_range_t *r = &steering[i/2].range[i%2];
-        float remaining = fminf(previous[i]-r->lower_mrad, r->upper_mrad-previous[i]);
-        if (edge_phase == TRACKING && remaining < 349.066f &&
-            fabsf(r->target_mrad-previous[i]) > 1570.797f) {
+        if (edge_phase == TRACKING && edge_crossing(r, previous[i], r->target_mrad)) {
             /* 再開判定はCANで送る整数mradの目標と同じ値を使う。 */
             for (unsigned j=0; j<4; ++j) { edge_target[j] = roundf(steering[j/2].range[j%2].target_mrad); }
             edge_phase = BRAKING_EDGE;
