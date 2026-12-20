@@ -244,7 +244,7 @@ static uint8_t command(update_step_t step)
 
 static void retry_block(void)
 {
-    if (++retries >= 4U) fail(FAIL_VERIFY);
+    if (++retries >= 12U) fail(FAIL_VERIFY);
     else advance(OFW_OPEN);
 }
 
@@ -383,14 +383,31 @@ static void process_ofw(update_step_t step, uint32_t now)
     uint32_t elapsed = now - request_at;
     if (now - touched_at >= 15000U) { fail(FAIL_TIMEOUT); return; }
     if (step == OFW_DATA) {
-        if (elapsed < 1U) return;
+        /* TX FIFO登録とバス送信を区別する。再利用で結果が消えた場合も
+         * 冪等なデータフレームに限り同じトークン・位置を再投入する。 */
+        if (awaiting) {
+            if (board_can_tracked_sent(bus)) {
+                ++data_index;
+                attempts = 0;
+                awaiting = false;
+                if (data_index * 7U >= block_size()) { advance(OFW_CLOSE); return; }
+            } else {
+                if (!board_can_tracked_unsent(bus) && elapsed < 8U) return;
+                if (attempts >= 12U) { fail(FAIL_TIMEOUT); return; }
+                awaiting = false;
+            }
+        }
+        /* 定周期のバス競合を避けるためブロック再試行ごとに送出位相を変える。 */
+        uint32_t phase = token + retries * 13U + data_index * 7U;
+        uint32_t delay = attempts ? 1U + ((phase + attempts * 3U) % 5U) : 1U + (phase % 11U == 0U);
+        if (elapsed < delay) return;
         uint8_t data[8] = {token,255,255,255,255,255,255,255};
         uint32_t pos = data_index * 7U, left = block_size() - pos;
         memcpy(data+1,image+state.written+pos,left > 7U ? 7U : left);
-        if (board_can_send_immediate(bus,0x480U+data_index,data,8)) {
+        if (board_can_send_tracked(bus,0x480U+data_index,data)) {
             request_at = touched_at = now;
-            ++data_index;
-            if (left <= 7U) advance(OFW_CLOSE);
+            ++attempts;
+            awaiting = true;
         }
         return;
     }

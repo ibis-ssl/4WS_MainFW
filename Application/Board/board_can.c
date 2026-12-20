@@ -143,6 +143,17 @@ bool board_can_send_tracked(board_can_bus_t bus, uint16_t id, const uint8_t data
     return sent;
 }
 
+bool board_can_tracked_sent(board_can_bus_t bus)
+{
+    if ((unsigned)bus >= BOARD_CAN_COUNT) { return false; }
+    uint32_t lock = board_critical_enter();
+    uint32_t mask = states[bus].tracked;
+    FDCAN_GlobalTypeDef *can = handles[bus]->Instance;
+    bool sent = mask && !(can->TXBRP & mask) && (can->TXBTO & mask);
+    board_critical_exit(lock);
+    return sent;
+}
+
 bool board_can_tracked_unsent(board_can_bus_t bus)
 {
     if ((unsigned)bus >= BOARD_CAN_COUNT) { return false; }

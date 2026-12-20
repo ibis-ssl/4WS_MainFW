@@ -928,7 +928,8 @@ static void test_steer_ofw(void)
     assert(!app_power_version_request());
     unsigned idx=can_sent_count[1], written=0, bytes=0, hellos=0;
     bool entered=false, rebooted=false;
-    for (unsigned n=0; n<2500 && app_steer_update_locked(); ++n) {
+    unsigned dropped=0, incomplete=0;
+    for (unsigned n=0; n<4000 && app_steer_update_locked(); ++n) {
         can_free[0]=can_free[1]=3;
         app_steer_update_process(++mock_tick);
         while (idx < can_sent_count[1]) {
@@ -939,6 +940,15 @@ static void test_steer_ofw(void)
                 entered=true;
             } else if (tx->id>=0x480 && tx->id<=0x4ff) {
                 assert(entered && tx->id==0x480+(bytes-written)/7);
+                /* 連続する調停負けと同一位置での再送を確認する。 */
+                if (bytes == 38*7 && dropped < 6) {
+                    ++dropped;
+                    can_regs[1].TXBTO=0;
+                    can_regs[1].TXBCF=latest_buffer[1];
+                    continue;
+                }
+                can_regs[1].TXBCF=0;
+                can_regs[1].TXBTO=latest_buffer[1];
                 for (unsigned j=1;j<8 && bytes<sizeof bin;j++) assert(p[j]==bin[bytes++]);
             } else if (tx->id==0x611) {
                 assert(rebooted && p[0]==33);
@@ -955,6 +965,12 @@ static void test_steer_ofw(void)
                 case 4: assert(arg==written); break;
                 case 5:
                     assert(arg==(written ? 0x6dd303aeU : 0xe27e6a9aU));
+                    if (!written && incomplete < 5) {
+                        ++incomplete;
+                        bytes=0;
+                        ack.data[1]=3;
+                        break;
+                    }
                     written=bytes;
                     if (written==896) continue;
                     break;
@@ -967,7 +983,7 @@ static void test_steer_ofw(void)
             }
         }
     }
-    assert(hellos==2 && app_steer_update_status().state==STEER_UPDATE_DONE);
+    assert(incomplete==5 && dropped==6 && hellos==2 && app_steer_update_status().state==STEER_UPDATE_DONE);
 }
 
 static void test_steer_update(void)

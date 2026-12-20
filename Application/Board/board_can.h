@@ -23,6 +23,8 @@ bool board_can_send(board_can_bus_t bus, uint16_t id, const uint8_t data[8]);
 bool board_can_send_immediate(board_can_bus_t bus, uint16_t id, const uint8_t data[8], uint8_t length);
 /* 各バス1件だけを追跡し、未送信で終了したことを確認できた場合だけtrue。 */
 bool board_can_send_tracked(board_can_bus_t bus, uint16_t id, const uint8_t data[8]);
+/* 送信枠が再利用された場合は送信完了とみなさない。 */
+bool board_can_tracked_sent(board_can_bus_t bus);
 bool board_can_tracked_unsent(board_can_bus_t bus);
 /* 停止時に未送信の周期指令を取り消す。送信が始まったフレームは相手に届く場合がある。 */
 void board_can_cancel_immediate(board_can_bus_t bus);
