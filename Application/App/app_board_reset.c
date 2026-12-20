@@ -10,7 +10,7 @@ enum {
 };
 
 typedef enum {
-    FIND_BOARD, WAIT_ID, SEND_RESET, WAIT_RESET_ACK, WAIT_REBOOT, CHECK_BOARD, WAIT_HEALTH, BOARD_DONE, BOARD_ERROR
+    FIND_BOARD, WAIT_ID, SEND_RESET, WAIT_RESET_ACK, WAIT_REBOOT, CHECK_BOARD, WAIT_HEALTH, BOARD_DONE, ACK_TIMEOUT, BOARD_FAULT, COMMON_ERROR
 } reset_phase_t;
 
 typedef struct {
@@ -41,6 +41,29 @@ app_board_reset_status_t app_board_reset_status(void)
     return status;
 }
 
+/* 5秒の全体期限で停止した場合も最後に待っていた処理を残す。 */
+const char *app_board_reset_detail(board_can_bus_t bus)
+{
+    if ((unsigned)bus >= BOARD_CAN_COUNT) { return "?"; }
+    const board_reset_t *b = &boards[bus];
+    if (!b->zero_submitted || !b->coast_submitted) { return "STOP"; }
+    if (!power_submitted) { return "PWR"; }
+    switch (b->phase) {
+    case FIND_BOARD:
+    case WAIT_ID: return "ID";
+    case SEND_RESET: return "TX";
+    case WAIT_RESET_ACK:
+    case ACK_TIMEOUT: return "ACK";
+    case WAIT_REBOOT: return "BOOT";
+    case CHECK_BOARD:
+    case WAIT_HEALTH: return "READ";
+    case BOARD_DONE: return "OK";
+    case BOARD_FAULT: return "FLT";
+    case COMMON_ERROR: return "ERR";
+    }
+    return "?";
+}
+
 bool app_board_reset_steer_offset(board_can_bus_t bus, uint8_t *offset)
 {
     if ((unsigned int)bus >= BOARD_CAN_COUNT || boards[bus].phase != BOARD_DONE) { return false; }
@@ -51,7 +74,7 @@ bool app_board_reset_steer_offset(board_can_bus_t bus, uint8_t *offset)
 bool app_board_reset_power_allowed(uint32_t now)
 {
     return status != BOARD_RESET_FAILED && power_submitted && now - power_at >= POWER_SETTLE_MS &&
-           boards[BOARD_CAN_1].phase != BOARD_ERROR && boards[BOARD_CAN_2].phase != BOARD_ERROR &&
+           boards[BOARD_CAN_1].phase <= BOARD_DONE && boards[BOARD_CAN_2].phase <= BOARD_DONE &&
            boards[BOARD_CAN_1].zero_submitted && boards[BOARD_CAN_1].coast_submitted &&
            boards[BOARD_CAN_2].zero_submitted && boards[BOARD_CAN_2].coast_submitted;
 }
@@ -64,9 +87,9 @@ static void fail(void)
     }
 }
 
-static void fail_board(board_can_bus_t bus)
+static void fail_board(board_can_bus_t bus, reset_phase_t reason)
 {
-    boards[bus].phase = BOARD_ERROR;
+    boards[bus].phase = reason;
     board_can_cancel_immediate(bus);
 }
 
@@ -87,7 +110,7 @@ void app_board_reset_accept(board_can_bus_t bus, const board_can_frame_t *frame)
     if (status != BOARD_RESET_PENDING) { return; }
     board_reset_t *board = &boards[bus];
     if (board->phase == BOARD_DONE && frame->id == 0U && frame->length == 8U) {
-        fail_board(bus);
+        fail_board(bus, COMMON_ERROR);
         return;
     }
     if (frame->id != 0x5D1U + board->offset || frame->length != 8U ||
@@ -109,7 +132,7 @@ void app_board_reset_accept(board_can_bus_t bus, const board_can_frame_t *frame)
     case WAIT_HEALTH:
         if (atlas_decode_rpc(frame->data, ATLAS_BOARD, RPC_TAG, board->sequence, &value)) {
             if (value == 0U) { board->phase = BOARD_DONE; }
-            else { fail_board(bus); }
+            else { fail_board(bus, BOARD_FAULT); }
         }
         break;
     default:
@@ -135,7 +158,7 @@ static void reset_steering(board_can_bus_t bus, uint32_t now)
         break;
     case WAIT_RESET_ACK:
         /* 実行済みのMCUへ再送しない。ACKがない場合は出力禁止を維持する。 */
-        if (elapsed >= RPC_TIMEOUT_MS) { fail_board(bus); }
+        if (elapsed >= RPC_TIMEOUT_MS) { fail_board(bus, ACK_TIMEOUT); }
         break;
     case WAIT_REBOOT:
         if (elapsed >= REBOOT_SETTLE_MS) { board->phase = CHECK_BOARD; }
@@ -147,7 +170,9 @@ static void reset_steering(board_can_bus_t bus, uint32_t now)
         if (elapsed >= RPC_TIMEOUT_MS) { board->phase = CHECK_BOARD; }
         break;
     case BOARD_DONE:
-    case BOARD_ERROR:
+    case ACK_TIMEOUT:
+    case BOARD_FAULT:
+    case COMMON_ERROR:
         break;
     }
 }

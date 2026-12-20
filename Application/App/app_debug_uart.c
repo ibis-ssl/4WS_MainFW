@@ -231,6 +231,10 @@ static void system_page(void)
         append(" C%u=", bus + 1U);
         counters(values, sizeof(values) / sizeof(values[0]));
     }
+    if (app_board_reset_status() == BOARD_RESET_FAILED) {
+        append(" S0=%s S1=%s", app_board_reset_detail(BOARD_CAN_1), app_board_reset_detail(BOARD_CAN_2));
+        return;
+    }
     const uint32_t timing[] = {control.calls, control.overruns, control.max_execution_cycles, control.max_entry_delay_us};
     append(" T="); counters(timing, sizeof(timing) / sizeof(timing[0]));
     append(" O=%2lX,", (unsigned long)app_monitor_status.oled_address);

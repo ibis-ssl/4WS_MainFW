@@ -601,6 +601,11 @@ static void upper_pages(uint32_t now, const imu_status_t *imu, const power_board
             battery_row(5, now);
         }
         row(6, "CAL %u/4 TEMP %u/4", cal, temp);
+        if (app_board_reset_status() == BOARD_RESET_FAILED) {
+            row(7, "S0 %s S1 %s", app_board_reset_detail(BOARD_CAN_1), app_board_reset_detail(BOARD_CAN_2));
+            oled_invert_row(7);
+            break;
+        }
         row(7, "%s",
             fault                                                ? "FAULT"
             : upper.stop                                         ? "STOP CMD"

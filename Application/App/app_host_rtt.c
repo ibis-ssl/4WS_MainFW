@@ -1,5 +1,6 @@
 /* RTTのデバッグ用テキストを、モーター診断とCM4相当の更新APIに振り分ける。 */
 #include "App/app_host_rtt.h"
+#include "App/app_board_reset.h"
 #include "App/app_motor_debug.h"
 #include "App/app_power_update.h"
 #include "App/app_steer_update.h"
@@ -152,6 +153,13 @@ static void dispatch(const char *line, uint32_t now, uint8_t mode, user_switch_t
         return;
     }
     if (strncmp(line, "pwr_", 4) == 0) { power_command(line); return; }
+    if (strcmp(line, "boot_status") == 0) {
+        char text[48];
+        (void)snprintf(text, sizeof(text), "BOOT state=%u S0=%s S1=%s\n", (unsigned)app_board_reset_status(),
+                       app_board_reset_detail(BOARD_CAN_1), app_board_reset_detail(BOARD_CAN_2));
+        board_debug_rtt_write(text);
+        return;
+    }
     if (strcmp(line, "temp") == 0) {
         steer_temperature_t value = app_motor_debug_temperature(board_millis());
         char text[100];

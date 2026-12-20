@@ -528,6 +528,8 @@ static void inject(unsigned int bus, uint16_t id, const uint8_t data[8])
 
 static const board_can_frame_t *latest_tx(unsigned int bus, uint16_t id);
 static bool skip_first_reset_ack, use_second_bus_alternate_offset;
+static bool retry_reset_reply, startup_fault;
+static uint32_t first_ack_at;
 
 static bool inject_startup_reply(unsigned int bus)
 {
@@ -535,9 +537,15 @@ static bool inject_startup_reply(unsigned int bus)
     const uint16_t id = bus == 0U || use_second_bus_alternate_offset ? 0x5E0U : 0x5D0U;
     const board_can_frame_t *request = latest_tx(bus, id);
     if (!request || request->data[2] != 0xF6U || request->data[3] == last_sequence[bus]) { return false; }
+    /* CAN2で初回の応答が届かず、同じ連番の応答だけが後から届く。 */
+    if (retry_reset_reply && bus == 1U && request->data[1] == 31U) {
+        if (!first_ack_at) { first_ack_at = mock_tick; }
+        if (mock_tick - first_ack_at < 5U) { return false; }
+    }
     last_sequence[bus] = request->data[3];
     if (skip_first_reset_ack && bus == 0U && request->data[1] == 31U) { return false; }
     uint8_t data[8] = {0xD4U, request->data[1] | 0x80U, request->data[2], request->data[3]};
+    if (startup_fault && bus == 1U && request->data[1] == 11U && request->data[4] == 1U) { data[4] = 7; }
     if (request->data[1] == 11U && request->data[4] == 20U) { data[4] = (uint8_t)bus; }
     inject(bus, id + 1U, data);
     return true;
@@ -709,8 +717,23 @@ static void test_startup_reset_failure(void)
     assert(count_reset_tx(1, 0x5D0U) == 0U);
     assert(count_reset_tx(1, 0x5E0U) == 1U);
     assert(app_board_reset_status() == BOARD_RESET_FAILED);
+    rtt_input = "boot_status\n";
+    app_process();
+    assert(strcmp(rtt_output, "BOOT state=2 S0=ACK S1=OK\n") == 0);
     assert(app_motor_debug_status() == MOTOR_DEBUG_FAULT);
     assert_stop(0); assert_stop(1);
+}
+
+static void test_startup_reply(bool fault)
+{
+    retry_reset_reply = true;
+    startup_fault = fault;
+    assert(app_init());
+    motor_ticks(1000, 4095, true, 3);
+    assert(first_ack_at && count_reset_tx(0, 0x5E0U) == 1U && count_reset_tx(1, 0x5D0U) == 1U);
+    assert(app_board_reset_status() == (fault ? BOARD_RESET_FAILED : BOARD_RESET_READY));
+    assert(!strcmp(app_board_reset_detail(BOARD_CAN_2), fault ? "FLT" : "OK"));
+    assert(power_board_supply_on() == !fault);
 }
 
 static void test_motor_debug(void)
@@ -2570,6 +2593,8 @@ int main(int argc, char **argv)
     if (argc>1 && strcmp(argv[1],"led")==0) { test_led(); puts("PASS: LED"); return 0; }
     if (argc>1 && strcmp(argv[1],"app")==0) { test_app_periodic(); puts("PASS: 500 Hz ISR and 10 Hz main logging"); return 0; }
     if (argc>1 && strcmp(argv[1],"motor")==0) { test_motor_debug(); puts("PASS: Atlas/C610 motor debug, bus routing and stops"); return 0; }
+    if (argc>1 && strcmp(argv[1],"boot-reply")==0) { test_startup_reply(false); puts("PASS: RESET reply retry"); return 0; }
+    if (argc>1 && strcmp(argv[1],"boot-fault")==0) { test_startup_reply(true); puts("PASS: post-reset fault"); return 0; }
     if (argc>1 && strcmp(argv[1],"boot")==0) { test_startup_reset_failure(); puts("PASS: startup reset timeout, offset fallback and interlock"); return 0; }
     if (argc>1 && strcmp(argv[1],"update")==0) { test_steer_update(); puts("PASS: steering temperatures and RTT-to-CAN firmware update"); return 0; }
     if (argc>1 && strcmp(argv[1],"power")==0) { test_power_supply(); puts("PASS: power keepalive, HV standby and shutdown"); return 0; }
