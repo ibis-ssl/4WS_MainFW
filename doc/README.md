@@ -11,6 +11,7 @@
 | ステア温度の読取りとCM4相当のステアFW更新 | [温度とステアFW更新](steer_fw_update.md) |
 | デバッグUARTのOrion互換項目と4WSで変更する表示 | [Orion出力比較](design/debug_uart_orion.md) |
 | SW7の上位制御・単体試験とOLEDの表示 | [モード・OLED表示設計](design/local_modes_oled.md) |
+| OrionとAtlasの機能差、移植前に決める事項 | [機能の比較](design/orion_gap.md) |
 | Mainが受信・取得する項目、単位、有効期限、OLEDの表示候補 | [受信データ一覧](received_data.md) |
 | 電源基板のPowerOn継続送信とOrionとの対応 | [Orionの電源CAN](design/orion_power_can.md) |
 | 電源監視、キッカー／ドリブラーの試験、電源FW更新 | [電源基板の操作](power_bringup.md) |
