@@ -225,7 +225,7 @@ static void poll_version(uint32_t now)
     if (board_can_send_immediate((board_can_bus_t)query_board,0x611U,data,8)) query_tx = now;
 }
 
-static uint8_t token, retries;
+static uint8_t token, retries, entry_count;
 
 static uint32_t block_size(void)
 {
@@ -412,10 +412,36 @@ static void process_ofw(update_step_t step, uint32_t now)
         return;
     }
     if ((step == OFW_HELLO || step == OFW_VERIFY) && elapsed < 300U) return;
+    if (step == OFW_ENTER) {
+        /* FIFO投入だけでは移行要求が届いたとは限らない。消去前のHELLOまでに限定して再試行する。 */
+        if (awaiting) {
+            bool unsent = board_can_tracked_unsent(bus);
+            if (board_can_tracked_sent(bus) || (!unsent && elapsed >= 8U)) {
+                advance(OFW_HELLO);
+                return;
+            }
+            if (!unsent) return;
+            awaiting = false;
+        }
+        if (entry_count >= 12U) { fail(FAIL_TIMEOUT); return; }
+        if (elapsed < 2U + (entry_count * 7U) % 11U) return;
+        uint8_t data[8] = {'O','F','W','U','P',node,0,token};
+        if (board_can_send_tracked(bus,0x600U,data)) {
+            ++entry_count;
+            target_changed = awaiting = true;
+            request_at = touched_at = now;
+        }
+        return;
+    }
     if (step == OFW_CLOSE && elapsed < 2U) return;
     if (awaiting) {
         uint32_t limit = step == OFW_ERASE ? 10000U : step == OFW_FINISH ? 5000U : 400U;
         if (elapsed < limit) return;
+        if (step == OFW_HELLO && entry_count < 12U) {
+            request_at = now;
+            advance(OFW_ENTER);
+            return;
+        }
         if (step == OFW_CLOSE) { advance(OFW_OFFSET); return; }
         if (step == OFW_REBOOT) { advance(OFW_VERIFY); return; }
         if (step == OFW_ERASE || step == OFW_FINISH || attempts >= (step == OFW_VERIFY ? 12U : 5U)) {
@@ -423,15 +449,6 @@ static void process_ofw(update_step_t step, uint32_t now)
             return;
         }
         awaiting = false;
-    }
-    if (step == OFW_ENTER) {
-        uint8_t data[8] = {'O','F','W','U','P',node,0,token};
-        if (board_can_send_immediate(bus,0x600U,data,8)) {
-            target_changed = true;
-            request_at = touched_at = now;
-            advance(OFW_HELLO);
-        }
-        return;
     }
     uint8_t data[8] = {node};
     if (step != OFW_VERIFY) {
@@ -464,6 +481,8 @@ void app_steer_update_process(uint32_t now)
             if (state.build) {
                 ++token;
                 retries = 0;
+                entry_count = 0;
+                request_at = now;
                 advance(OFW_ENTER);
             } else advance(target_changed ? ENTER_BOOT : FIND_APP);
         }

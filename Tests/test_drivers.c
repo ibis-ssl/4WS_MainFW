@@ -928,8 +928,8 @@ static void test_steer_ofw(void)
     assert(!app_power_version_request());
     unsigned idx=can_sent_count[1], written=0, bytes=0, hellos=0;
     bool entered=false, rebooted=false;
-    unsigned dropped=0, incomplete=0;
-    for (unsigned n=0; n<4000 && app_steer_update_locked(); ++n) {
+    unsigned dropped=0, incomplete=0, entries=0;
+    for (unsigned n=0; n<6000 && app_steer_update_locked(); ++n) {
         can_free[0]=can_free[1]=3;
         app_steer_update_process(++mock_tick);
         while (idx < can_sent_count[1]) {
@@ -937,6 +937,14 @@ static void test_steer_ofw(void)
             const uint8_t *p=tx->data;
             if (tx->id==0x600) {
                 assert(!memcmp(p,"OFWUP",5) && p[5]==33);
+                /* 初回は調停負け、次は送信完了しても相手がブートへ移行しない。 */
+                if (++entries==1) {
+                    can_regs[1].TXBTO=0;
+                    can_regs[1].TXBCF=latest_buffer[1];
+                    continue;
+                }
+                can_regs[1].TXBCF=0;
+                can_regs[1].TXBTO=latest_buffer[1];
                 entered=true;
             } else if (tx->id>=0x480 && tx->id<=0x4ff) {
                 assert(entered && tx->id==0x480+(bytes-written)/7);
@@ -959,7 +967,7 @@ static void test_steer_ofw(void)
                 memcpy(&arg,p+4,4);
                 board_can_frame_t ack = {.id=0x671,.length=8,.data={p[0]|0x80U,0,33,p[2]}};
                 switch (p[0]) {
-                case 1: ++hellos; break;
+                case 1: if (entries==2) continue; ++hellos; break;
                 case 2: assert(arg==sizeof bin && !written); break;
                 case 3: assert(arg==crc); break;
                 case 4: assert(arg==written); break;
@@ -983,7 +991,7 @@ static void test_steer_ofw(void)
             }
         }
     }
-    assert(incomplete==5 && dropped==6 && hellos==2 && app_steer_update_status().state==STEER_UPDATE_DONE);
+    assert(entries==3 && incomplete==5 && dropped==6 && hellos==2 && app_steer_update_status().state==STEER_UPDATE_DONE);
 }
 
 static void test_steer_update(void)
