@@ -18,6 +18,7 @@ bool cm4_uart_rx_byte(cm4_uart_rx_t *rx, uint8_t byte)
         return memcmp(rx->data + 1, "FWVR", 4) != 0 && memcmp(rx->data + 1, "FWUP", 4) != 0;
     }
 
+    ++rx->checksum_errors;
     /* バイト欠落・挿入でフレームがずれた場合、次の同期候補から検証をやり直す。 */
     const uint8_t *next = memchr(rx->data + 1, 0xfe, CM4_UART_COMMAND_SIZE - 1U);
     rx->used = next == NULL ? 0U : (uint8_t)(rx->data + CM4_UART_COMMAND_SIZE - next);

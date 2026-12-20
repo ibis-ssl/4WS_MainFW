@@ -48,6 +48,7 @@ target_sources(${CMAKE_PROJECT_NAME} PRIVATE
     Application/App/app.c
     Application/App/app_led.c
     Application/App/app_buzzer.c
+    Application/App/app_diagnostics.c
     Application/App/app_debug_uart.c
     Application/App/app_board_reset.c
     Application/App/app_host_rtt.c

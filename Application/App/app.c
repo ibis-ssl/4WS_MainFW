@@ -3,6 +3,8 @@
  * 起動時の周辺基板リセットとモーターデバッグは、それぞれ専用モジュールで管理する。
  */
 #include "App/app.h"
+#include "App/app_diagnostics.h"
+#include "Device/buzzer.h"
 #include "App/app_debug_uart.h"
 #include "Board/board_can.h"
 #include "Board/board_debug_uart.h"
@@ -48,6 +50,7 @@ bool app_init(void)
 void app_process(void)
 {
     board_debug_uart_process();
+    uint32_t started = board_cycles();
     board_can_process();
     for (unsigned int bus = 0; bus < BOARD_CAN_COUNT; ++bus) {
         board_can_frame_t frame;
@@ -65,29 +68,48 @@ void app_process(void)
             app_monitor_accept((board_can_bus_t)bus, &frame, ready && !motor_frame && !power_frame);
         }
     }
+    app_diag_time(DIAG_CAN, board_cycles() - started);
     app_board_reset_process(board_millis());
     if (power_board_supply_fault()) { app_motor_debug_latch_fault(); }
     uint32_t now = board_millis();
     uint8_t mode = user_mode_code();
     user_switch_t pressed = user_switch_read();
     bool remote_button = app_host_rtt_process(now, mode, &pressed);
+    started = board_cycles();
     app_cm4_uart_receive(now);
+    uint32_t rx_cycles = board_cycles() - started;
+    started = board_cycles();
     app_motor_debug_process(now, mode, pressed, remote_button);
     const bool power_update = app_power_update_locked();
     app_power_features_process(now, power_update || app_steer_update_locked(), mode, pressed, remote_button);
     /* ステア更新時は給電を維持し、電源自身の更新時は出力を切る。 */
-    bool allowed = !power_update && app_board_reset_power_allowed(now) &&
+    bool allowed = !power_update && !app_motor_heat().mask && app_board_reset_power_allowed(now) &&
                    app_motor_debug_status() != MOTOR_DEBUG_FAULT;
     if (!app_power_update_quiet() && (!allowed || power_board_configure_step())) {
         power_board_supply_process(now, allowed);
     }
+    app_diag_time(DIAG_CONTROL, board_cycles() - started);
     app_power_features_publish_fault();
     app_power_update_process(now);
     app_steer_update_process(now);
-    app_cm4_uart_feedback(now, app_steer_update_locked() || app_power_update_locked());
-    app_buzzer_process(now, mode, app_steer_update_locked() || app_power_update_locked());
+    bool updating = app_steer_update_locked() || app_power_update_locked();
+    started = board_cycles();
+    app_cm4_uart_feedback(now, updating);
+    app_diag_time(DIAG_J13, rx_cycles + (board_cycles() - started));
+    /* 保守操作やFault保持を再起動で解除しない。 */
+    if (app_cm4_reset_due(now, mode, updating || remote_button ||
+            app_motor_debug_status() == MOTOR_DEBUG_FAULT || app_board_reset_status() != BOARD_RESET_READY ||
+            !app_motor_debug_idle() || !app_power_features_bench_idle() ||
+            app_upper_input_read(now).source == UPPER_RTT)) {
+        buzzer_stop();
+        board_system_reset();
+        return;
+    }
+    app_buzzer_process(now, mode, updating);
     app_led_process(now);
+    started = board_cycles();
     app_oled_pages_process(now, mode, pressed);
+    app_diag_time(DIAG_DISPLAY, board_cycles() - started);
     /* 更新応答の回収を優先し、同期I2C転送をFlash書込み中に挟まない。 */
     if (app_steer_update_status().state == STEER_UPDATE_RUNNING || app_power_update_quiet()) { return; }
     app_monitor_process();

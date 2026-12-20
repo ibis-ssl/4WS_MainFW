@@ -26,6 +26,8 @@ RTT GUIの「計測」では、IMU・マウス・車輪を個別に有効化で�
 
 IMUの専用コマンドでも公称500 HzのCSVを記録できます。`uv run --locked record-imu-rtt --seconds 15` を使用します。[IMU記録手順](doc/peripherals.md#rttで走行中のimuを記録)
 
+[モーターの温度異常](doc/drivers.md#モーターの温度異常)と[J13通信断時の自動再起動](doc/cm4_uart.md#通信断と自動再起動)に対応しています。UART4の `0`、`j`、`7`、`8`、`t`、`f` で[診断値](doc/drivers.md#診断値の読み方)を確認できます。
+
 通常モードの機体制御用入口はTIM6割り込みから500 Hz（2 ms）で呼びます。モーターデバッグの車輪速度制御もこの周期を基準とし、PID演算・CAN送信とUART4の10 Hz状態表示はメインループで実行します。UART4は空白で列幅を揃え、各ページの周期表示を200 byte以内の1行に収めます。`3` の `KICKER` ページでCAN2電源基板の電圧、電流、温度、出力状態、最新Faultを確認できます。
 
 ユーザーコードは`Application/`に配置します。実装仕様とAPIは[基礎ドライバ](doc/drivers.md)、追加機器は[CAN・IMU・OLED](doc/peripherals.md)、配置方針は[コード階層](doc/architecture.md)を参照してください。Main起動時は電源基板とステア2基板へ再起動を要求し、C610へ0 Aを送ります。電源基板には昇圧・キッカーの充電停止を送り、通常給電はCAN2のPowerOnで維持します。[ブザー](doc/drivers.md#ブザー)は起動時に4音、初回給電時に6音が鳴ります。[起動時の周辺基板リセット](doc/atlas_bringup.md#起動時の周辺基板リセット) · [検証記録](doc/records/README.md)

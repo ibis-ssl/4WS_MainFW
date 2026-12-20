@@ -5,6 +5,10 @@
 #include <stddef.h>
 #include <stdint.h>
 
+typedef struct {
+    uint32_t pe, fe, ne, ore, dma, overflow, recovered, failed;
+} board_cm4_errors_t;
+board_cm4_errors_t board_cm4_errors(void);
 bool board_cm4_uart_init(void);
 /* メイン処理専用。受信欠落時は残りのデータを捨て、フレーム同期のやり直しを通知する。 */
 size_t board_cm4_uart_read(uint8_t *out, size_t capacity, bool *discontinuity);

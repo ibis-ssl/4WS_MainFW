@@ -2,6 +2,10 @@
 #include "App/app_debug_uart.h"
 #include "App/app_board_reset.h"
 #include "App/app_monitor.h"
+#include "App/app_diagnostics.h"
+#include "App/app_cm4_uart.h"
+#include "App/app_oled_rx.h"
+#include "Board/board_cm4_uart.h"
 #include "App/app_motor_debug.h"
 #include "App/app_power_features.h"
 #include "Board/board_control_timer.h"
@@ -16,10 +20,10 @@
 #include <stdio.h>
 
 typedef enum {
-    CMD, MOTOR, DRIBBLER, KICKER, MOUSE, ODOM, MOTION, VEL, LATENCY, SYSTEM, UART_RAW, PAGE_COUNT
+    CMD, MOTOR, DRIBBLER, KICKER, MOUSE, ODOM, MOTION, VEL, LATENCY, SYSTEM, UART_RAW, J13_ERRORS, CAN_TX, FAULTS, PAGE_COUNT
 } page_t;
 static const char *const names[] = {
-    "CMD", "MOTOR", "DRIBBLER", "KICKER", "MOUSE", "ODOM", "MOTION", "VEL", "LATENCY", "SYSTEM", "UART RAW",
+    "CMD", "MOTOR", "DRIBBLER", "KICKER", "MOUSE", "ODOM", "MOTION", "VEL", "LATENCY", "SYSTEM", "UART RAW", "J13 ERR", "CAN TX", "FAULT",
 };
 enum { REPORT_MS = 100, POWER_FRESH_MS = 2500, LINE_MAX = 198 };
 static page_t page;
@@ -53,6 +57,10 @@ static void read_keys(void)
     for (unsigned int n = 0; n < 32U && board_debug_uart_read(&key); ++n) {
         page_t next = page;
         if (key >= '0' && key <= '9') { next = (page_t)(key - '0'); }
+        else if (key == '>') { next = UART_RAW; }
+        else if (key == 'j') { next = J13_ERRORS; }
+        else if (key == 't') { next = CAN_TX; }
+        else if (key == 'f') { next = FAULTS; }
         else if (key == '\r' || (key == '\n' && !previous_cr)) { next = (page + 1U) % PAGE_COUNT; }
         else if (key == '\b') { next = (page + PAGE_COUNT - 1U) % PAGE_COUNT; }
         else if (key == 0x7FU) { next = CMD; }
@@ -316,7 +324,8 @@ void app_debug_uart_process(uint32_t now)
     }
     if (menu_pending) {
         for (unsigned int i = 0; i < PAGE_COUNT; ++i) {
-            append(i == (unsigned int)page ? "\x1b[1;32m %u:%s \x1b[0m" : " %u:%s ", i, names[i]);
+            static const char keys[] = "0123456789>jtf";
+            append(i == (unsigned int)page ? "\x1b[1;32m %c:%s \x1b[0m" : " %c:%s ", keys[i], names[i]);
         }
         end_line();
     }
@@ -343,9 +352,62 @@ void app_debug_uart_process(uint32_t now)
     case MOTION: motion(now); break;
     case SYSTEM: system_page(); break;
     case UART_RAW: uart_raw(); break;
-    case CMD: append("SPI=n/a"); break;
-    case LATENCY: append("SPI=n/a CAM=n/a"); break;
-    case VEL: append("Body=n/a C610=1:MOTOR"); break;
+    case CMD: {
+        app_cm4_link_t s = app_cm4_link(now);
+        const char *state = s.frame_age == UINT32_MAX ? "NONE" : s.frame_age >= 500 ? "LOST" :
+                            s.accepted_age >= 500 ? "REJECT" : s.change_age >= 500 ? "FIXED" : "OK";
+        append("J13 %s ms", state);
+        const uint32_t ages[] = {s.frame_age, s.accepted_age, s.change_age};
+        static const char *const label[] = {"RX","OK","CHG"};
+        for (unsigned i=0; i<3; ++i) {
+            append(" %s=", label[i]);
+            if (ages[i] == UINT32_MAX) { append("--"); }
+            else { append("%lu", (unsigned long)ages[i]); }
+        }
+        append(" CNT=%u REP=%lu SUMERR=%lu", s.counter, (unsigned long)s.repeats, (unsigned long)s.checksum_errors);
+        break;
+    }
+    case J13_ERRORS: {
+        board_cm4_errors_t e = board_cm4_errors();
+        append("PE=%lu FE=%lu NE=%lu ORE=%lu DMA=%lu OVR=%lu REC=%lu FAIL=%lu",
+            (unsigned long)e.pe, (unsigned long)e.fe, (unsigned long)e.ne, (unsigned long)e.ore,
+            (unsigned long)e.dma, (unsigned long)e.overflow, (unsigned long)e.recovered, (unsigned long)e.failed);
+        break;
+    }
+    case LATENCY: {
+        static const char *const labels[] = {"CAN","CTRL","J13","OLED"};
+        append("cyc last/max");
+        for (unsigned i = 0; i < DIAG_COUNT; ++i) {
+            diag_time_t t = app_diagnostics->section[i];
+            append(" %s=%lu/%lu", labels[i], (unsigned long)t.last, (unsigned long)t.peak);
+        }
+        break;
+    }
+    case CAN_TX:
+        append("0x200 pairs=%lu skew cyc=%lu/%lu fail1=%lu fail2=%lu",
+               (unsigned long)app_diagnostics->pairs, (unsigned long)app_diagnostics->skew.last,
+               (unsigned long)app_diagnostics->skew.peak, (unsigned long)app_diagnostics->failed[0],
+               (unsigned long)app_diagnostics->failed[1]);
+        break;
+    case VEL:
+        append("ENC 0.01deg avg/max");
+        for (unsigned i = 0; i < 4; ++i) {
+            uint32_t n = app_diagnostics->encoder[i].count;
+            if (!n) { append(" G%u=--", i); }
+            else { append(" G%u=%lu/%lu", i, (unsigned long)(app_diagnostics->encoder[i].sum/n),
+                          (unsigned long)app_diagnostics->encoder[i].peak); }
+        }
+        break;
+    case FAULTS: {
+        motor_heat_t heat = app_motor_heat();
+        if (heat.mask) { append("HOT=%X G%u=%d deciC ", heat.mask, heat.first_axis, heat.first_decic); }
+        const oled_fault_t *f = app_oled_fault(0);
+        if (!f) { append("CAN=--"); break; }
+        append("C%u %s SRC=%u CODE=%04X AGE=%lums DATA=", f->bus+1, app_fault_name(f->bus,f->data),
+               f->data[0] | f->data[1]<<8, f->data[2] | f->data[3]<<8, (unsigned long)(now-f->at));
+        for (unsigned i=4; i<8; ++i) { append("%02X",f->data[i]); }
+        break;
+    }
     default: append("n/a"); break;
     }
     end_line();

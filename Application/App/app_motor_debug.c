@@ -1,4 +1,5 @@
 #include "App/app_motor_debug.h"
+#include "App/app_diagnostics.h"
 #include "App/app_control.h"
 #include "App/app_yaw.h"
 #include "App/app_board_reset.h"
@@ -317,6 +318,7 @@ bool app_motor_debug_accept(board_can_bus_t bus, const board_can_frame_t *frame)
             if (!continuous || gap > 8U || gap * (uint32_t)peak >= 30000U || abs(diff) == 4096) {
                 ++encoder_epoch;
             } else {
+                app_diag_encoder(index, diff, feedback.rpm, gap);
                 wheel->rotor_counts += (uint32_t)diff;
             }
         }
@@ -338,6 +340,16 @@ bool app_motor_debug_accept(board_can_bus_t bus, const board_can_frame_t *frame)
            frame->id == 0x290U || frame->id == 0x292U || frame->id == 0x200U;
 }
 
+enum { STEER_HOT_DECIC = 500, DRIVE_HOT_DECIC = 600 };
+static motor_heat_t heat;
+
+bool app_motor_overheat(int16_t steer_decic, int16_t drive_decic)
+{
+    return steer_decic >= STEER_HOT_DECIC || drive_decic >= DRIVE_HOT_DECIC;
+}
+
+motor_heat_t app_motor_heat(void) { return heat; }
+
 bool app_motor_debug_accept_temperature(board_can_bus_t bus, const board_can_frame_t *frame)
 {
     if (frame->id != 0x290U && frame->id != 0x292U) { return false; }
@@ -346,6 +358,21 @@ bool app_motor_debug_accept_temperature(board_can_bus_t bus, const board_can_fra
             atlas_decode_temperature(frame->data, frame->length, steering_temperature[bus].value);
         steering_temperature[bus].at = frame->received_ms;
         steering_temperature[bus].seen = true;
+        if (fresh(board_millis(), frame->received_ms, CALIBRATION_TIMEOUT_MS)) {
+            for (unsigned i = 0; i < 2; ++i) {
+                int16_t t = steering_temperature[bus].value[i];
+                /* M2006に温度センサーはなく、駆動側は0℃として扱う。 */
+                const int16_t drive = 0;
+                if (!app_motor_overheat(t, drive)) { continue; }
+                unsigned axis = 2U * bus + i;
+                if (!heat.mask) {
+                    heat.first_axis = axis;
+                    heat.first_decic = t >= STEER_HOT_DECIC ? t : drive;
+                }
+                heat.mask |= 1U << axis;
+                fault = true;
+            }
+        }
     }
     return true;
 }
@@ -555,7 +582,9 @@ static bool send_drive(uint32_t now, uint32_t cycles)
             }
             c610_encode_current(data, i, wheels[i].command_ma);
         }
-        if (!board_can_send_immediate((board_can_bus_t)bus, 0x200U, data, 8)) { return false; }
+        bool ok = board_can_send_immediate((board_can_bus_t)bus, 0x200U, data, 8);
+        app_diag_tx(bus, ok, board_cycles());
+        if (!ok) { return false; }
     }
     if (bench_tuning != NULL) {
         if (bench_tx.count != 0U) {

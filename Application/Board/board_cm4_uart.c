@@ -11,6 +11,15 @@ static uint8_t tx_buffer[TX_SIZE];
 static volatile uint32_t rx_boundary;
 static uint32_t rx_consumed;
 static volatile bool tx_busy, uart_error;
+static volatile board_cm4_errors_t errors;
+
+board_cm4_errors_t board_cm4_errors(void)
+{
+    uint32_t lock = board_critical_enter();
+    board_cm4_errors_t snapshot = errors;
+    board_critical_exit(lock);
+    return snapshot;
+}
 
 static bool init_dma(DMA_HandleTypeDef *dma, DMA_Channel_TypeDef *channel, uint32_t request,
                      uint32_t direction, uint32_t mode)
@@ -67,14 +76,17 @@ size_t board_cm4_uart_read(uint8_t *out, size_t capacity, bool *discontinuity)
             rx_boundary = rx_consumed = 0;
             tx_busy = false;
             uart_error = HAL_UART_Receive_DMA(&hlpuart1, (uint8_t *)rx_buffer, RX_SIZE) != HAL_OK;
+            if (uart_error) { errors.failed++; }
+            else { errors.recovered++; }
             board_critical_exit(lock);
-        }
+        } else { errors.failed++; }
         return 0;
     }
 
     uint32_t end = received();
     uint32_t available = end - rx_consumed;
     if (available > RX_SIZE) {
+        ++errors.overflow;
         rx_consumed = end;
         *discontinuity = true;
         return 0;
@@ -83,6 +95,7 @@ size_t board_cm4_uart_read(uint8_t *out, size_t capacity, bool *discontinuity)
     for (size_t i = 0; i < count; ++i) { out[i] = rx_buffer[(rx_consumed + i) % RX_SIZE]; }
     end = received();
     if (uart_error || end - rx_consumed > RX_SIZE) {
+        if (end - rx_consumed > RX_SIZE) { ++errors.overflow; }
         rx_consumed = end;
         *discontinuity = true;
         return 0;
@@ -103,7 +116,16 @@ bool board_cm4_uart_write(const uint8_t *data, size_t length)
 
 void board_cm4_uart_rx_boundary(void) { rx_boundary += RX_SIZE / 2U; }
 void board_cm4_uart_tx_complete(void) { tx_busy = false; }
-void board_cm4_uart_error(void) { uart_error = true; }
+void board_cm4_uart_error(void)
+{
+    uint32_t code = hlpuart1.ErrorCode;
+    if (code & HAL_UART_ERROR_PE) { ++errors.pe; }
+    if (code & HAL_UART_ERROR_FE) { ++errors.fe; }
+    if (code & HAL_UART_ERROR_NE) { ++errors.ne; }
+    if (code & HAL_UART_ERROR_ORE) { ++errors.ore; }
+    if (code & HAL_UART_ERROR_DMA) { ++errors.dma; }
+    uart_error = true;
+}
 void DMA1_Channel3_IRQHandler(void) { HAL_DMA_IRQHandler(&rx_dma); }
 void DMA1_Channel4_IRQHandler(void) { HAL_DMA_IRQHandler(&tx_dma); }
 void LPUART1_IRQHandler(void) { HAL_UART_IRQHandler(&hlpuart1); }

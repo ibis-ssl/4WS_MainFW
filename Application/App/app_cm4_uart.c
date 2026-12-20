@@ -19,6 +19,34 @@ static cm4_uart_rx_t rx;
 static uint8_t check_counter, tx_sequence;
 static uint32_t feedback_at, last_rx;
 static bool received;
+static struct {
+    uint32_t frame_at, accepted_at, changed_at, repeats, lost_at;
+    bool seen, accepted, changed, lost;
+} link;
+
+app_cm4_link_t app_cm4_link(uint32_t now)
+{
+    return (app_cm4_link_t){
+        .frame_age = link.seen ? now - link.frame_at : UINT32_MAX,
+        .accepted_age = link.accepted ? now - link.accepted_at : UINT32_MAX,
+        .change_age = link.changed ? now - link.changed_at : UINT32_MAX,
+        .checksum_errors = rx.checksum_errors, .repeats = link.repeats, .counter = check_counter
+    };
+}
+
+bool app_cm4_reset_due(uint32_t now, uint8_t mode, bool inhibited)
+{
+    /* Orionの通信判定は500 ms、切断継続は500 Hzで3000回超。 */
+    if (!link.changed || mode == 2U || inhibited || now - link.frame_at < 500U) {
+        link.lost = false;
+        return false;
+    }
+    if (!link.lost) {
+        link.lost = true;
+        link.lost_at = now;
+    }
+    return now - link.lost_at >= 6000U;
+}
 
 bool app_cm4_uart_recent_rx(uint32_t now)
 {
@@ -28,6 +56,8 @@ bool app_cm4_uart_recent_rx(uint32_t now)
 bool app_cm4_uart_init(uint32_t now)
 {
     received = false;
+    memset(&link, 0, sizeof(link));
+    rx.checksum_errors = 0;
     rx.used = check_counter = tx_sequence = 0;
     feedback_at = now;
     return board_cm4_uart_init();
@@ -42,9 +72,20 @@ void app_cm4_uart_receive(uint32_t now)
     if (count != 0U) { received = true; last_rx = now; }
     if (discontinuity) { rx.used = 0; }
     for (size_t i = 0; i < count; ++i) {
-        if (cm4_uart_rx_byte(&rx, bytes[i]) &&
-            app_upper_input_accept(UPPER_CM4, rx.data, CM4_UART_COMMAND_BODY_SIZE, now)) {
-            check_counter = rx.data[1];
+        if (cm4_uart_rx_byte(&rx, bytes[i])) {
+            link.frame_at = now;
+            link.seen = true;
+            link.lost = false;
+            if (link.accepted && check_counter == rx.data[1]) { ++link.repeats; }
+            if (app_upper_input_accept(UPPER_CM4, rx.data, CM4_UART_COMMAND_BODY_SIZE, now)) {
+                if (check_counter != rx.data[1]) {
+                    link.changed_at = now;
+                    link.changed = true;
+                }
+                link.accepted = true;
+                link.accepted_at = now;
+                check_counter = rx.data[1];
+            }
         }
 #ifdef ATLAS_SLOT
         if (rx.maintenance) app_atlas_request(rx.data, now);

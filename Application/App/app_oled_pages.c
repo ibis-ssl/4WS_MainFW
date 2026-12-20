@@ -3,6 +3,7 @@
 #include "App/app_yaw.h"
 #include "App/app_board_reset.h"
 #include "App/app_motor_debug.h"
+#include "App/app_diagnostics.h"
 #include "App/app_power_features.h"
 #include "App/app_power_update.h"
 #include "App/app_steer_update.h"
@@ -619,7 +620,10 @@ static void upper_pages(uint32_t now, const imu_status_t *imu, const power_board
     }
     case FAULT_LOG: {
         const oled_fault_t *f = app_oled_fault(selection);
-        row(1, "NOW %s", fault ? "FAULT" : "OK");
+        motor_heat_t heat = app_motor_heat();
+        if (heat.mask) {
+            row(1, "HOT G%u %u.%uC M%X", heat.first_axis, heat.first_decic/10U, heat.first_decic%10U, heat.mask);
+        } else { row(1, "NOW %s", fault ? "FAULT" : "OK"); }
         if (fault) {
             oled_invert_row(1);
         }
@@ -627,7 +631,7 @@ static void upper_pages(uint32_t now, const imu_status_t *imu, const power_board
             row(2, "HISTORY --");
             break;
         }
-        row(2, "LAST C%u ID000", f->bus + 1);
+        row(2, "LAST C%u %s", f->bus + 1, app_fault_name(f->bus, f->data));
         orion_value_t v;
         if (orion_telemetry_decode(0, f->data, 8, &v)) {
             orion_values(&v);

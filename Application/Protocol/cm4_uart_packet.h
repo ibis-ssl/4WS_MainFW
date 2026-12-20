@@ -10,6 +10,7 @@ typedef struct {
     uint8_t data[CM4_UART_COMMAND_SIZE];
     uint8_t used;
     bool maintenance;
+    uint32_t checksum_errors;
 } cm4_uart_rx_t;
 
 typedef struct {

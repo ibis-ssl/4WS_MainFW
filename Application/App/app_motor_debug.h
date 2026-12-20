@@ -21,6 +21,9 @@ steer_temperature_t app_motor_debug_temperature(uint32_t now);
 /* 有効なステア基板の平均電圧（V）。両方とも無効ならNAN。 */
 float app_battery_voltage(uint32_t now);
 bool app_motor_links_fresh(uint32_t now);
+bool app_motor_overheat(int16_t steer_decic, int16_t drive_decic);
+typedef struct { uint8_t mask; int16_t first_decic; uint8_t first_axis; } motor_heat_t;
+motor_heat_t app_motor_heat(void);
 void app_motor_debug_rtt_command(const char *command, uint32_t now, uint8_t selected);
 const char *app_motor_rtt_calibration(void);
 bool app_motor_debug_idle(void);

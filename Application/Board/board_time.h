@@ -5,4 +5,5 @@
 uint32_t board_millis(void);
 /* 制御タイマー起動後のDWTサイクル数。HCLKごとに増加し、32 bitの周回を差分で扱う。 */
 uint32_t board_cycles(void);
+void board_system_reset(void);
 #endif

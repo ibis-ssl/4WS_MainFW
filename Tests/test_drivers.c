@@ -22,6 +22,8 @@
 #include "App/app_power_update.h"
 #include "App/app_upper_input.h"
 #include "App/app_cm4_uart.h"
+#include "App/app_diagnostics.h"
+#include "Board/board_cm4_uart.h"
 #include "App/app_yaw.h"
 #include "Protocol/cm4_uart_packet.h"
 #include "App/app_oled_pages.h"
@@ -43,6 +45,9 @@ void (*mock_dmb_hook)(void);
 TIM_TypeDef mock_tim6;
 mock_core_debug_t mock_core_debug;
 mock_dwt_t mock_dwt;
+static unsigned reset_count;
+static bool fail_cm4_dma;
+void NVIC_SystemReset(void) { ++reset_count; }
 static uint32_t irq_priorities[MOCK_IRQ_COUNT], uart_transfers;
 void TIM6_DAC_IRQHandler(void);
 static FDCAN_GlobalTypeDef can_regs[2];
@@ -128,6 +133,7 @@ HAL_StatusTypeDef HAL_FDCAN_AddMessageToTxFifoQ(FDCAN_HandleTypeDef *h, const FD
     if (fail_can_tx) { return HAL_ERROR; }
     assert(can_free[h->index] > 0);
     assert(header->DataLength <= 8 && header->FDFormat == FDCAN_CLASSIC_CAN && header->IdType == FDCAN_STANDARD_ID);
+    assert(can_sent_count[h->index] < sizeof(sent[0])/sizeof(sent[0][0]));
     board_can_frame_t *f = &sent[h->index][can_sent_count[h->index]++];
     f->id = (uint16_t)header->Identifier;
     f->length = (uint8_t)header->DataLength;
@@ -163,6 +169,7 @@ HAL_StatusTypeDef HAL_UART_Receive_IT(UART_HandleTypeDef *h, uint8_t *data, uint
 HAL_StatusTypeDef HAL_UART_Receive_DMA(UART_HandleTypeDef *h, uint8_t *data, uint16_t length)
 {
     assert(h == &hlpuart1 && h->hdmarx->Init.Mode == DMA_CIRCULAR);
+    if (fail_cm4_dma) { return HAL_ERROR; }
     cm4_rx = data;
     cm4_rx_length = length;
     h->hdmarx->remaining = length;
@@ -2143,6 +2150,188 @@ static void cm4_checksum(uint8_t command[CM4_UART_COMMAND_SIZE])
     command[CM4_UART_COMMAND_SIZE - 1U] = sum;
 }
 
+static void test_link_diagnostics(void)
+{
+    assert(app_init());
+    uint8_t cmd[72] = {[0]=0xfe,[22]=8,[23]=3};
+    cm4_checksum(cmd);
+    cm4_inject(cmd,72);
+    app_cm4_uart_receive(1);
+    assert(!app_cm4_reset_due(501,0,false) && !app_cm4_reset_due(8000,0,false));
+    cmd[1]=200;
+    cm4_checksum(cmd);
+    cm4_inject(cmd,72);
+    app_cm4_uart_receive(8010);
+    cm4_inject(cmd,72);
+    app_cm4_uart_receive(8020);
+    app_cm4_link_t s = app_cm4_link(8025);
+    assert(s.frame_age==5 && s.accepted_age==5 && s.change_age==15 && s.repeats==1);
+    cmd[1]=0;
+    cm4_checksum(cmd);
+    cm4_inject(cmd,72);
+    app_cm4_uart_receive(8030);
+    assert(app_cm4_link(8030).change_age==0);
+    cmd[23]=0;
+    cm4_checksum(cmd);
+    cm4_inject(cmd,72);
+    app_cm4_uart_receive(8040);
+    s=app_cm4_link(8040);
+    assert(s.frame_age==0 && s.accepted_age==10 && s.change_age==10);
+    memcpy(cmd+1,"FWVR",4);
+    cm4_checksum(cmd);
+    cm4_inject(cmd,72);
+    app_cm4_uart_receive(8050);
+    cmd[71]^=1;
+    cm4_inject(cmd,72);
+    app_cm4_uart_receive(8060);
+    s=app_cm4_link(8060);
+    assert(s.checksum_errors==1 && s.frame_age==20);
+    assert(!app_cm4_reset_due(8540,2,false) && !app_cm4_reset_due(15000,2,false));
+    assert(!app_cm4_reset_due(15001,0,false) && !app_cm4_reset_due(21000,0,false));
+    assert(!app_cm4_reset_due(21001,0,true));
+    assert(!app_cm4_reset_due(21002,0,false) && app_cm4_reset_due(27002,0,false));
+    hlpuart1.ErrorCode=HAL_UART_ERROR_PE|HAL_UART_ERROR_NE|HAL_UART_ERROR_FE|HAL_UART_ERROR_ORE|HAL_UART_ERROR_DMA;
+    HAL_UART_ErrorCallback(&hlpuart1);
+    fail_cm4_dma=true;
+    app_cm4_uart_receive(27003);
+    fail_cm4_dma=false;
+    app_cm4_uart_receive(27004);
+    cm4_inject((const uint8_t[513]){0},513);
+    app_cm4_uart_receive(27005);
+    board_cm4_errors_t e=board_cm4_errors();
+    assert(e.pe==1 && e.ne==1 && e.fe==1 && e.ore==1 && e.dma==1);
+    assert(e.failed==1 && e.recovered==1 && e.overflow==1);
+    memset(cmd+1,0,71);
+    cmd[1]=10; cmd[22]=8; cmd[23]=3;
+    cm4_checksum(cmd);
+    cm4_inject(cmd,72);
+    app_cm4_uart_receive(UINT32_MAX-250);
+    assert(!app_cm4_reset_due(248,0,false));
+    assert(!app_cm4_reset_due(249,0,false));
+    assert(!app_cm4_reset_due(6248,0,false));
+    assert(app_cm4_reset_due(6249,0,false));
+}
+
+static void test_disconnect(bool overcurrent)
+{
+    assert(app_init());
+    motor_ticks(1000,4095,true,3);
+    uint8_t cmd[72] = {[0]=0xfe,[1]=42,[22]=8,[23]=3};
+    cm4_checksum(cmd);
+    cm4_inject(cmd,72);
+    motor_ticks(1,4095,true,3);
+    motor_ticks(6499,4095,true,3);
+    assert(!reset_count);
+    cm4_inject(cmd,72);
+    motor_ticks(1,4095,true,3);
+    assert(!reset_count);
+    if (overcurrent) {
+        /* 次の高速帰還3件の前にFIFO割り込みで電源Faultを取り込む。 */
+        inject(1,0,(const uint8_t[8]){100,0,4,0});
+        HAL_FDCAN_RxFifo0Callback(&hfdcan2,0);
+        rx_position[1]=0;
+    }
+    motor_ticks(6499,4095,true,3);
+    assert(!reset_count);
+    motor_ticks(1,4095,true,3);
+    if (overcurrent) {
+        assert(!reset_count && app_motor_debug_status()==MOTOR_DEBUG_FAULT && !power_board_supply_on());
+    } else { assert(reset_count==1); }
+}
+
+static void test_hot_drive_stop(void)
+{
+    assert(app_init());
+    mock_gpio_low=2;
+    manual_warmup();
+    manual_limit_mm_s=1000U;
+    rtt_manual_command(0,0,0,0,true);
+    rtt_manual_command(1000,0,0,0,false);
+    motor_ticks(24,4095,true,3);
+    assert(!strcmp(app_motor_manual_status(),"ACTIVE") && app_diagnostics->pairs>0);
+    inject(0,0x290,(const uint8_t[8]){0,128,244,1,0xc0,0x5d});
+    incoming[0][0].length=6;
+    HAL_FDCAN_RxFifo0Callback(&hfdcan1,0);
+    rx_position[0]=0;
+    motor_ticks(5,4095,true,3);
+    assert(app_motor_debug_status()==MOTOR_DEBUG_FAULT && app_motor_heat().mask==2);
+    assert(!power_board_supply_on() && !strcmp(app_motor_manual_reason(),"FAULT"));
+    for (unsigned b=0;b<2;++b) {
+        const board_can_frame_t *stop=latest_tx(b,0x200);
+        assert(stop && stop->length==8 && !memcmp(stop->data,(uint8_t[8]){0},8));
+    }
+}
+
+static void test_motor_heat(void)
+{
+    assert(!app_motor_overheat(499,599) && app_motor_overheat(500,0));
+    assert(app_motor_overheat(INT16_MIN,600) && !app_motor_overheat(INT16_MIN,0));
+    assert(app_init());
+    motor_ticks(1000,4095,true,3);
+    board_can_frame_t f={.id=0x292,.length=6,.received_ms=mock_tick-2500U,.data={244,1,0,128}};
+    assert(app_motor_debug_accept_temperature(1,&f) && !app_motor_heat().mask);
+    f.received_ms=mock_tick;
+    f.data[0]=243;
+    assert(app_motor_debug_accept_temperature(1,&f) && !app_motor_heat().mask);
+    f.data[0]=244;
+    assert(app_motor_debug_accept_temperature(0,&f) && !app_motor_heat().mask);
+    f.length=5;
+    assert(app_motor_debug_accept_temperature(1,&f) && !app_motor_heat().mask);
+    f.length=4;
+    assert(power_board_supply_on());
+    f.data[0]=244;
+    assert(app_motor_debug_accept_temperature(1,&f));
+    f.data[0]=0; f.data[1]=0;
+    assert(app_motor_debug_accept_temperature(1,&f));
+    motor_ticks(5,4095,true,3);
+    motor_heat_t h=app_motor_heat();
+    assert(h.mask==4 && h.first_axis==2 && h.first_decic==500);
+    assert(app_motor_debug_status()==MOTOR_DEBUG_FAULT && !power_board_supply_on());
+    assert_tone(2200);
+    *uart_rx='f'; HAL_UART_RxCpltCallback(&huart4);
+    HAL_UART_TxCpltCallback(&huart4);
+    motor_ticks(105,4095,true,3);
+    assert(uart_contains("HOT=4 G2=500 deciC"));
+}
+
+static void test_diagnostics(void)
+{
+    assert(app_init());
+    app_diag_time(DIAG_CAN,10);
+    app_diag_time(DIAG_CAN,2);
+    assert(app_diagnostics->section[DIAG_CAN].last==2 && app_diagnostics->section[DIAG_CAN].peak==10);
+    app_diag_tx(0,true,UINT32_MAX-2);
+    app_diag_tx(1,true,3);
+    app_diag_tx(0,false,4);
+    app_diag_tx(0,true,5);
+    app_diag_tx(1,false,7);
+    assert(app_diagnostics->skew.last==6 && app_diagnostics->pairs==1);
+    assert(app_diagnostics->failed[0]==1 && app_diagnostics->failed[1]==1);
+    board_can_frame_t f={.id=0x201,.length=8,.received_ms=1,.data={0x1f,0xff}};
+    assert(app_motor_debug_accept(0,&f));
+    f.received_ms=2; f.data[0]=0; f.data[1]=0;
+    assert(app_motor_debug_accept(0,&f));
+    assert(app_diagnostics->encoder[0].count==1 && app_diagnostics->encoder[0].peak==4);
+    f.data[0]=0x1f; f.data[1]=255; f.received_ms=3;
+    assert(app_motor_debug_accept(0,&f) && app_diagnostics->encoder[0].sum==8);
+    f.received_ms=12;
+    assert(app_motor_debug_accept(0,&f) && app_diagnostics->encoder[0].count==2);
+    app_diag_encoder(1,-1024,-7500,1);
+    assert(app_diagnostics->encoder[1].count==1 && app_diagnostics->encoder[1].peak==0);
+    assert(!strcmp(app_fault_name(1,(uint8_t[8]){100,0,4}),"OVER I"));
+    assert(!strcmp(app_fault_name(0,(uint8_t[8]){100,0,4}),"UNKNOWN"));
+    assert(!strcmp(app_fault_name(1,(uint8_t[8]){2,0,4}),"HOME"));
+    assert(!strcmp(app_fault_name(1,(uint8_t[8]){2,0,99}),"UNKNOWN"));
+    const char *expect[]={"SUMERR=","ORE=","skew cyc=","ENC 0.01deg","cyc last/max","CAN=--"};
+    for (unsigned i=0;i<6;++i) {
+        *uart_rx="0jt78f"[i]; HAL_UART_RxCpltCallback(&huart4);
+        mock_tick+=100; app_process();
+        assert(uart_contains(expect[i]));
+        assert(assert_uart_lines()>=1);
+        HAL_UART_TxCpltCallback(&huart4);
+    }
+}
+
 static void test_yaw(void)
 {
     const float deg = 0.01745329252f;
@@ -2630,6 +2819,12 @@ int main(int argc, char **argv)
     if (argc>1 && strcmp(argv[1],"power-bench")==0) { test_power_bench(); puts("PASS: power limits, mouse and kicker mode interlock"); return 0; }
     if (argc>1 && strcmp(argv[1],"oled-groups")==0) { test_oled_groups(); puts("PASS: OLED 29 pages"); return 0; }
     if (argc>1 && strcmp(argv[1],"upper-oled")==0) { test_upper_oled(); puts("PASS: SW7, RTT priority, firmware IDs and OLED pages"); return 0; }
+    if (argc>1 && strcmp(argv[1],"link-diag")==0) { test_link_diagnostics(); puts("PASS: J13 link diagnostics"); return 0; }
+    if (argc>1 && strcmp(argv[1],"disconnect")==0) { test_disconnect(false); puts("PASS: J13 reset"); return 0; }
+    if (argc>1 && strcmp(argv[1],"overcurrent")==0) { test_disconnect(true); puts("PASS: overcurrent latch"); return 0; }
+    if (argc>1 && strcmp(argv[1],"hot-drive")==0) { test_hot_drive_stop(); puts("PASS: heat stops running wheels"); return 0; }
+    if (argc>1 && strcmp(argv[1],"heat")==0) { test_motor_heat(); puts("PASS: motor heat latch"); return 0; }
+    if (argc>1 && strcmp(argv[1],"diagnostics")==0) { test_diagnostics(); puts("PASS: control diagnostics"); return 0; }
     if (argc>1 && strcmp(argv[1],"cm4-uart")==0) { test_yaw(); test_cm4_uart(); puts("PASS: Orion-compatible J13 UART and feedback"); return 0; }
     if (argc>1 && strcmp(argv[1],"rtt-buttons")==0) { test_rtt_buttons(); puts("PASS: RTT button mode, release, lease and physical takeover"); return 0; }
     if (argc>1 && strcmp(argv[1],"gyro-hold")==0) { test_gyro_hold(); puts("PASS: IMU heading hold, wheel slip and gyro loss"); return 0; }

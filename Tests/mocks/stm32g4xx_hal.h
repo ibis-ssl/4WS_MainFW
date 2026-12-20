@@ -132,6 +132,11 @@ HAL_StatusTypeDef HAL_DMA_Init(DMA_HandleTypeDef *);
 void HAL_DMA_IRQHandler(DMA_HandleTypeDef *);
 typedef struct { DMA_HandleTypeDef *hdmatx, *hdmarx; uint32_t ErrorCode; } UART_HandleTypeDef;
 extern UART_HandleTypeDef huart4, hlpuart1;
+void NVIC_SystemReset(void);
+#define HAL_UART_ERROR_PE 1U
+#define HAL_UART_ERROR_NE 2U
+#define HAL_UART_ERROR_FE 4U
+#define HAL_UART_ERROR_ORE 8U
 #define HAL_UART_ERROR_NONE 0U
 #define HAL_UART_ERROR_DMA 16U
 #define UART_CLEAR_OREF 1U
