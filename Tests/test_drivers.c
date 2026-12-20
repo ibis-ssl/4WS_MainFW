@@ -894,6 +894,82 @@ static void test_motor_debug(void)
     assert(latest_tx(0, 0x000) == NULL && latest_tx(1, 0x000) == NULL);
 }
 
+/* 容量照会・OFW書込み・先頭ブロックの応答欠落・再起動後の版照合を模擬する。 */
+static void test_steer_ofw(void)
+{
+    const uint32_t crc = 0x93439b8U;
+    uint8_t bin[1033] = {
+        [1]=0x10, [3]=0x20, [4]=9, [5]=0x40, [7]=8, [512]='D','C','D','4',3,
+        [1024]='F','W','V','R',1,0,0,0,0xAB
+    };
+    board_can_frame_t version = {.id=0x681, .length=8, .data={1}};
+    memcpy(version.data+4,&crc,4);
+    app_steer_version_request(1,mock_tick);
+    for (unsigned part=0; part<2; ++part) {
+        can_free[1] = 3;
+        mock_tick += 40;
+        app_steer_update_process(mock_tick);
+        const board_can_frame_t *tx = &sent[1][can_sent_count[1]-1];
+        assert(tx->id==0x611 && tx->data[0]==33 && tx->data[1]==part);
+        board_can_frame_t meta = {.id=0x6c1, .length=8, .data={9,4,0,0,1}};
+        assert(!app_steer_update_accept(0,part ? &meta : &version));
+        assert(app_steer_update_accept(1,part ? &meta : &version));
+    }
+    steer_version_t v = app_steer_version_read();
+    assert(v.valid && v.ofw && v.build==1 && v.size==sizeof bin && v.crc==crc);
+    motor_ticks(1, 4095, true, 3);
+    assert(!app_steer_update_ofw(1,sizeof bin,crc,0,mock_tick));
+    assert(app_steer_update_ofw(1,sizeof bin,crc,1,mock_tick));
+    for (unsigned pos=0;pos<sizeof bin;pos+=48) {
+        unsigned count = sizeof bin-pos;
+        assert(app_steer_update_stage(pos,bin+pos,count>48 ? 48 : count,mock_tick));
+    }
+    assert(app_steer_update_commit(mock_tick));
+    assert(!app_power_version_request());
+    unsigned idx=can_sent_count[1], written=0, bytes=0, hellos=0;
+    bool entered=false, rebooted=false;
+    for (unsigned n=0; n<2500 && app_steer_update_locked(); ++n) {
+        can_free[0]=can_free[1]=3;
+        app_steer_update_process(++mock_tick);
+        while (idx < can_sent_count[1]) {
+            const board_can_frame_t *tx = &sent[1][idx++];
+            const uint8_t *p=tx->data;
+            if (tx->id==0x600) {
+                assert(!memcmp(p,"OFWUP",5) && p[5]==33);
+                entered=true;
+            } else if (tx->id>=0x480 && tx->id<=0x4ff) {
+                assert(entered && tx->id==0x480+(bytes-written)/7);
+                for (unsigned j=1;j<8 && bytes<sizeof bin;j++) assert(p[j]==bin[bytes++]);
+            } else if (tx->id==0x611) {
+                assert(rebooted && p[0]==33);
+                assert(app_steer_update_accept(1,&version));
+            } else if (tx->id==0x610) {
+                assert(entered && p[1]==33);
+                uint32_t arg;
+                memcpy(&arg,p+4,4);
+                board_can_frame_t ack = {.id=0x671,.length=8,.data={p[0]|0x80U,0,33,p[2]}};
+                switch (p[0]) {
+                case 1: ++hellos; break;
+                case 2: assert(arg==sizeof bin && !written); break;
+                case 3: assert(arg==crc); break;
+                case 4: assert(arg==written); break;
+                case 5:
+                    assert(arg==(written ? 0x6dd303aeU : 0xe27e6a9aU));
+                    written=bytes;
+                    if (written==896) continue;
+                    break;
+                case 6: assert(written==sizeof bin); break;
+                case 7: rebooted=true; break;
+                default: assert(false);
+                }
+                memcpy(ack.data+4,&written,4);
+                assert(app_steer_update_accept(1,&ack));
+            }
+        }
+    }
+    assert(hellos==2 && app_steer_update_status().state==STEER_UPDATE_DONE);
+}
+
 static void test_steer_update(void)
 {
     assert(app_init());
@@ -935,6 +1011,7 @@ static void test_steer_update(void)
     app_process();
     assert(strcmp(rtt_output, "TEMP seen=0 valid=0 decic=-32768,-32768,-32768,-32768 mv=65535,65535\n") == 0);
 
+    test_steer_ofw();
     uint8_t image_bytes[521] = {
         [1] = 0x10, [3] = 0x20, [4] = 0x09, [5] = 0x40, [7] = 0x08,
         [512] = 0x44, [513] = 0x43, [514] = 0x44, [515] = 0x34,

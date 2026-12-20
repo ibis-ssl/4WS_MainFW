@@ -88,7 +88,8 @@ void app_cm4_uart_receive(uint32_t now)
             }
         }
 #ifdef ATLAS_SLOT
-        if (rx.maintenance) app_atlas_request(rx.data, now);
+        /* 保守中の照会も切断継続を解除する。走行用の受信時刻は更新しない。 */
+        if (rx.maintenance && app_atlas_request(rx.data, now)) link.lost = false;
 #endif
     }
 }

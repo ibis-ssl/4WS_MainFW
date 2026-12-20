@@ -1,4 +1,4 @@
-/* ステアV3ブートの停止待ち更新。全イメージの検証後にだけ対象へ書込みを開始する。 */
+/* ステア従来ブートとOFWブートの停止待ち更新。全イメージの検証後にだけ対象へ書込みを開始する。 */
 #include "App/app_steer_update.h"
 #include "App/app_update_buffer.h"
 #include "App/app_board_reset.h"
@@ -22,7 +22,9 @@ enum {
 typedef enum {
     STOP_OUTPUTS, FIND_APP, OLD_CRC, ENTER_BOOT, HARDWARE_CHECK, TARGET_CHECK, CAPACITY_CHECK,
     BEGIN_FLASH, OPEN_BLOCK, SEND_DATA, COMMIT_BLOCK, FINISH_FLASH, VERIFY_SIZE, VERIFY_CRC,
-    REBOOT_APP, FIND_NEW_APP, VERIFY_NEW_APP
+    REBOOT_APP, FIND_NEW_APP, VERIFY_NEW_APP,
+    OFW_ENTER, OFW_HELLO, OFW_ERASE, OFW_CRC, OFW_OPEN, OFW_DATA, OFW_CLOSE, OFW_OFFSET,
+    OFW_FINISH, OFW_REBOOT, OFW_VERIFY
 } update_step_t;
 
 static uint8_t *const image = app_update_buffer.steer;
@@ -36,12 +38,12 @@ static uint32_t read_le(const uint8_t *p)
     return (uint32_t)p[0] | (uint32_t)p[1] << 8 | (uint32_t)p[2] << 16 | (uint32_t)p[3] << 24;
 }
 
-static uint32_t crc32(uint32_t crc, const uint8_t *p, uint32_t length)
+static uint32_t checksum(uint32_t crc, const uint8_t *p, uint32_t length, uint32_t polynomial)
 {
     while (length--) {
         crc ^= *p++;
         for (unsigned int i = 0; i < 8U; ++i) {
-            crc = (crc >> 1) ^ ((0U - (crc & 1U)) & 0xEDB88320U);
+            crc = (crc >> 1) ^ ((0U - (crc & 1U)) & polynomial);
         }
     }
     return crc;
@@ -83,6 +85,13 @@ bool app_steer_update_begin(uint8_t board, uint32_t size, uint32_t crc, uint32_t
     return true;
 }
 
+bool app_steer_update_ofw(uint8_t board, uint32_t size, uint32_t crc, uint32_t build, uint32_t now)
+{
+    if (!build || size < 0x408 || !app_steer_update_begin(board,size,crc,now)) return false;
+    state.build = build;
+    return true;
+}
+
 bool app_steer_update_stage(uint32_t at, const uint8_t *data, uint32_t length, uint32_t now)
 {
     if (state.state != STEER_UPDATE_STAGING || data == NULL || at > state.staged ||
@@ -91,7 +100,7 @@ bool app_steer_update_stage(uint32_t at, const uint8_t *data, uint32_t length, u
         return length <= state.staged - at && memcmp(image + at, data, length) == 0;
     }
     memcpy(image + at, data, length);
-    stage_crc = crc32(stage_crc, data, length);
+    stage_crc = checksum(stage_crc, data, length, state.build ? 0x82F63B78U : 0xEDB88320U);
     state.staged += length;
     touched_at = now;
     return true;
@@ -101,7 +110,8 @@ bool app_steer_update_commit(uint32_t now)
 {
     if (state.state != STEER_UPDATE_STAGING || state.staged != state.size) { return false; }
     uint32_t sp = read_le(image), vector = read_le(image + 4);
-    if (~stage_crc != state.image_crc || sp <= 0x20000000U || sp > 0x20020000U ||
+    if ((state.build && (memcmp(image+0x400,"FWVR",4) || read_le(image+0x404) != state.build)) ||
+        ~stage_crc != state.image_crc || sp <= 0x20000000U || sp > 0x20020000U ||
         (sp & 7U) != 0U || (vector & 1U) == 0U || (vector & ~1U) < APP_ADDRESS ||
         (vector & ~1U) >= APP_ADDRESS + state.size ||
         read_le(image + TAG_OFFSET) != HARDWARE || read_le(image + TAG_OFFSET + 4) != FORMAT) {
@@ -154,7 +164,7 @@ static void accept_update_reply(update_step_t step, uint32_t value)
         break;
     case BEGIN_FLASH: advance(OPEN_BLOCK); break;
     case OPEN_BLOCK:
-        block_crc = ~crc32(UINT32_MAX, image + state.written, STEER_UPDATE_CHUNK_SIZE);
+        block_crc = ~checksum(UINT32_MAX, image + state.written, STEER_UPDATE_CHUNK_SIZE, 0xEDB88320U);
         data_index = 0;
         advance(SEND_DATA);
         break;
@@ -190,11 +200,121 @@ static void accept_update_reply(update_step_t step, uint32_t value)
     }
 }
 
+/* 版と容量・能力を別フレームで取得する。応答欠落時には同じ要求を繰り返す。 */
+static steer_version_t version;
+static uint32_t query_start, query_tx;
+static uint8_t query_board, query_part;
+
+void app_steer_version_request(uint8_t board, uint32_t now)
+{
+    version = (steer_version_t){0};
+    query_start = now;
+    query_tx = now - 40U;
+    query_board = board;
+    query_part = 1;
+}
+
+steer_version_t app_steer_version_read(void) { return version; }
+
+static void poll_version(uint32_t now)
+{
+    if (!query_part) return;
+    if (now - query_start >= 800U) { query_part = 0; return; }
+    if (now - query_tx < 40U) return;
+    uint8_t data[8] = {32U + query_board, query_part-1U};
+    if (board_can_send_immediate((board_can_bus_t)query_board,0x611U,data,8)) query_tx = now;
+}
+
+static uint8_t token, retries;
+
+static uint32_t block_size(void)
+{
+    uint32_t n = state.size - state.written;
+    return n > 896U ? 896U : n;
+}
+
+static uint8_t command(update_step_t step)
+{
+    static const uint8_t commands[] = {
+        [OFW_HELLO]=1, [OFW_ERASE]=2, [OFW_CRC]=3, [OFW_OPEN]=4,
+        [OFW_CLOSE]=5, [OFW_OFFSET]=1, [OFW_FINISH]=6, [OFW_REBOOT]=7
+    };
+    return commands[step];
+}
+
+static void retry_block(void)
+{
+    if (++retries >= 4U) fail(FAIL_VERIFY);
+    else advance(OFW_OPEN);
+}
+
+static bool accept_ofw(update_step_t step, const board_can_frame_t *frame)
+{
+    uint8_t node = 32U + state.board;
+    const uint8_t *p = frame->data;
+    if (step == OFW_VERIFY && frame->id == 0x660U + node && awaiting) {
+        if (read_le(p) != state.build || read_le(p+4) != state.image_crc) fail(FAIL_VERIFY);
+        else {
+            state.state = STEER_UPDATE_DONE;
+            target_changed = awaiting = false;
+        }
+        return true;
+    }
+    if (frame->id != 0x650U + node) return false;
+    if (!awaiting || step == OFW_VERIFY || p[0] != (command(step)|0x80U) || p[2] != node || p[3] != token) return true;
+    if (p[1]) {
+        if (step == OFW_CLOSE && (p[1] == 3 || p[1] == 4)) retry_block();
+        else fail(16U+p[1]);
+        return true;
+    }
+    uint32_t value = read_le(p+4);
+    switch (step) {
+    case OFW_HELLO: advance(OFW_ERASE); break;
+    case OFW_ERASE: advance(OFW_CRC); break;
+    case OFW_CRC: advance(OFW_OPEN); break;
+    case OFW_OPEN:
+        data_index = 0;
+        block_crc = ~checksum(UINT32_MAX,image+state.written,block_size(),0x82F63B78U);
+        advance(OFW_DATA);
+        break;
+    case OFW_OFFSET:
+    case OFW_CLOSE:
+        if (step == OFW_OFFSET && value == state.written) retry_block();
+        else if (value != state.written + block_size()) fail(FAIL_VERIFY);
+        else {
+            state.written = value;
+            ++token;
+            retries = 0;
+            advance(value == state.size ? OFW_FINISH : OFW_OPEN);
+        }
+        break;
+    case OFW_FINISH: advance(OFW_REBOOT); break;
+    case OFW_REBOOT: advance(OFW_VERIFY); break;
+    default: break;
+    }
+    return true;
+}
+
 bool app_steer_update_accept(board_can_bus_t bus, const board_can_frame_t *frame)
 {
+    if (query_part && !app_steer_update_locked() && bus == (board_can_bus_t)query_board && frame->length == 8U &&
+        frame->id == (query_part == 1 ? 0x680U : 0x6c0U) + query_board) {
+        if (query_part == 1) {
+            version.build = read_le(frame->data);
+            version.crc = read_le(frame->data+4);
+            query_part = 2;
+        } else {
+            version.size = read_le(frame->data);
+            version.ofw = (read_le(frame->data+4) & 1U) != 0U;
+            version.valid = version.build && version.size >= 0x408U && version.size <= CAPACITY;
+            query_part = 0;
+        }
+        return true;
+    }
     if (state.state != STEER_UPDATE_RUNNING || bus != (board_can_bus_t)state.board ||
         frame->length != 8U) { return false; }
     update_step_t step = (update_step_t)state.step;
+    if (step >= OFW_ENTER) return accept_ofw(step,frame);
     uint32_t value;
     if (step == FIND_APP || step == FIND_NEW_APP) {
         if (frame->id != 0x5D1U + offset) { return false; }
@@ -255,8 +375,67 @@ static bool send_update_request(update_step_t step)
     return board_can_send_immediate(bus, (uint16_t)(0x600U + offset), data, 8);
 }
 
+/* 1 msに最大1データフレーム。確定応答の欠落はHELLOで書込位置を確認する。 */
+static void process_ofw(update_step_t step, uint32_t now)
+{
+    board_can_bus_t bus = (board_can_bus_t)state.board;
+    uint8_t node = state.board + 32U;
+    uint32_t elapsed = now - request_at;
+    if (now - touched_at >= 15000U) { fail(FAIL_TIMEOUT); return; }
+    if (step == OFW_DATA) {
+        if (elapsed < 1U) return;
+        uint8_t data[8] = {token,255,255,255,255,255,255,255};
+        uint32_t pos = data_index * 7U, left = block_size() - pos;
+        memcpy(data+1,image+state.written+pos,left > 7U ? 7U : left);
+        if (board_can_send_immediate(bus,0x480U+data_index,data,8)) {
+            request_at = touched_at = now;
+            ++data_index;
+            if (left <= 7U) advance(OFW_CLOSE);
+        }
+        return;
+    }
+    if ((step == OFW_HELLO || step == OFW_VERIFY) && elapsed < 300U) return;
+    if (step == OFW_CLOSE && elapsed < 2U) return;
+    if (awaiting) {
+        uint32_t limit = step == OFW_ERASE ? 10000U : step == OFW_FINISH ? 5000U : 400U;
+        if (elapsed < limit) return;
+        if (step == OFW_CLOSE) { advance(OFW_OFFSET); return; }
+        if (step == OFW_REBOOT) { advance(OFW_VERIFY); return; }
+        if (step == OFW_ERASE || step == OFW_FINISH || attempts >= (step == OFW_VERIFY ? 12U : 5U)) {
+            fail(FAIL_TIMEOUT);
+            return;
+        }
+        awaiting = false;
+    }
+    if (step == OFW_ENTER) {
+        uint8_t data[8] = {'O','F','W','U','P',node,0,token};
+        if (board_can_send_immediate(bus,0x600U,data,8)) {
+            target_changed = true;
+            request_at = touched_at = now;
+            advance(OFW_HELLO);
+        }
+        return;
+    }
+    uint8_t data[8] = {node};
+    if (step != OFW_VERIFY) {
+        uint32_t arg = step == OFW_ERASE ? state.size : step == OFW_CRC ? state.image_crc :
+            step == OFW_OPEN ? state.written : step == OFW_CLOSE ? block_crc : 0U;
+        data[0] = command(step);
+        data[1] = node;
+        data[2] = token;
+        memcpy(data+4,&arg,4);
+    }
+    if (board_can_send_immediate(bus,step == OFW_VERIFY ? 0x611U : 0x610U,data,8)) {
+        request_at = touched_at = now;
+        ++attempts;
+        awaiting = true;
+    }
+}
+
 void app_steer_update_process(uint32_t now)
 {
+    if (app_steer_update_locked() || app_power_update_locked()) query_part = 0;
+    else poll_version(now);
     if (state.state == STEER_UPDATE_STAGING && now - touched_at >= STAGING_TIMEOUT) {
         fail(FAIL_TIMEOUT);
     }
@@ -264,9 +443,16 @@ void app_steer_update_process(uint32_t now)
     update_step_t step = (update_step_t)state.step;
     if (step == STOP_OUTPUTS) {
         if (now - touched_at >= 1000U) { fail(FAIL_TIMEOUT); }
-        else if (send_stop_frames()) { advance(target_changed ? ENTER_BOOT : FIND_APP); }
+        else if (send_stop_frames()) {
+            if (state.build) {
+                ++token;
+                retries = 0;
+                advance(OFW_ENTER);
+            } else advance(target_changed ? ENTER_BOOT : FIND_APP);
+        }
         return;
     }
+    if (step >= OFW_ENTER) { process_ofw(step,now); return; }
     if (step == FIND_NEW_APP && attempts == 0U && now - request_at < BOOT_WAIT) { return; }
     if (awaiting) {
         /* ブートの応答は低優先度で自動再送されない。ブロックの再送間隔を変えて

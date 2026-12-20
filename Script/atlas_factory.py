@@ -26,8 +26,12 @@ if __name__ == "__main__":
     for slot, base in enumerate((0x08008000, 0x08040000)):
         data = (out/f"slot{slot}/app.bin").read_bytes()
         check(data, base, 0x38000)
-        if data[0x400:0x408] != b"ATLASJ13":
-            raise ValueError("Atlas tag")
+        if data[0x400:0x40c] != b"ATLASJ13BID1" or len(data) < 0x410:
+            raise ValueError("Atlas Mainのタグ不正")
+        if slot == 0:
+            build_id = int.from_bytes(data[0x40c:0x410], "little")
+        if not build_id or int.from_bytes(data[0x40c:0x410], "little") != build_id:
+            raise ValueError("A/BのビルドID不正")
         print(slot, len(data), hex(crc32c(data)))
     a = (out/"slot0/app.bin").read_bytes()
     meta = struct.pack("<4sHH6I", b"OFW1", 1, 36, 1, 4, 0, 0x08008000, len(a), crc32c(a))

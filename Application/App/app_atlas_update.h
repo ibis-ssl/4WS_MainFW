@@ -2,5 +2,5 @@
 #pragma once
 #include <stdbool.h>
 #include <stdint.h>
-void app_atlas_request(const uint8_t *p, uint32_t now);
+bool app_atlas_request(const uint8_t *p, uint32_t now);
 bool app_atlas_reply(void);

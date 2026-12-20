@@ -70,7 +70,7 @@ power_update_status_t app_power_update_status(void) { return status; }
 
 bool app_power_version_request(void)
 {
-    if (status.state == POWER_UP_RUNNING || status.state == POWER_UP_STAGING) { return false; }
+    if (app_steer_update_locked() || status.state == POWER_UP_RUNNING || status.state == POWER_UP_STAGING) { return false; }
     version_seen = false;
     const uint8_t data[8] = {NODE};
     return board_can_send_immediate(POWER_BOARD_CAN_BUS, VERSION_ID, data, 8);

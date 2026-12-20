@@ -1,5 +1,7 @@
 # 4WS_MainFW
 
+[Radxaからの更新](doc/atlas_update.md)では、両スロットと各CAN基板の版を確認できます。ステアは従来方式とOrion互換CAN更新に対応します。
+
 STM32G474RET6を使用するRoboCup SSL用4輪ステアリング機体のメイン制御ボード向けファームウェアです。STM32CubeMXが生成した初期化コードとCMakeプロジェクトを土台にしています。
 
 機体内部の高速なフィードバック制御と単純なモード切替を担います。上位SBCとの暫定通信にはJ13のOrion互換UART（1 Mbps・8N1）を使います。通常モードではCM4からのコマンドに従って動作し、出力デバッグモードではボタン操作でアクチュエーターを動かす方針です。指令は共通コマンド、帰還は共通128バイトfeedbackを採用する[設計案](specs/proposals/control_modes.md)があります。[暫定UART仕様](doc/cm4_uart.md)に実装範囲を、[概要](doc/overview.md#通信仕様と実装状況)に将来のSPI案を記載しています。
