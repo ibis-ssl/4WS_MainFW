@@ -1597,6 +1597,21 @@ steer_temperature_t app_motor_debug_temperature(uint32_t now)
     return result;
 }
 
+bool app_motor_steer_needs_init(uint32_t now)
+{
+    if (motion == MOTOR_DEBUG_INIT) { return false; }
+    bool needed = false;
+    for (unsigned int b = 0; b < BOARD_CAN_COUNT; ++b) {
+        const steering_t *board = &steering[b];
+        if (!steering_fresh(board, now)) { continue; }
+        for (unsigned int i = 0; i < 2U; ++i) {
+            if (board->calibration[i].state == 2U) { return false; }
+            if (!board->calibration[i].initialized) { needed = true; }
+        }
+    }
+    return needed;
+}
+
 bool app_motor_links_fresh(uint32_t now)
 {
     for (unsigned b = 0; b < BOARD_CAN_COUNT; ++b) {

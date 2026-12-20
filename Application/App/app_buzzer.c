@@ -6,7 +6,8 @@
 #include "Device/buzzer.h"
 #include "Device/power_board.h"
 
-typedef enum { SILENT, STARTUP, POWER_ON, FAULT, HOT, LOW_BATTERY, CAN_LOST, VISION_LOST } sound_t;
+typedef enum { SILENT, STARTUP, POWER_ON, FAULT, HOT, LOW_BATTERY, CAN_LOST,
+               VISION_LOST, STEER_UNCALIBRATED } sound_t;
 static sound_t sound;
 static uint32_t since, last_check, ready_at, vision_at;
 static uint16_t frequency;
@@ -33,16 +34,17 @@ bool app_buzzer_init(uint32_t now)
     return play(1046);
 }
 
-static bool vision_lost(uint32_t now)
+static sound_t vision_warning(uint32_t now)
 {
     upper_input_t input = app_upper_input_read(now);
-    if (input.source != UPPER_CM4) { return false; }
+    if (input.source != UPPER_CM4) { return SILENT; }
     uint32_t age = input.cm4.age_ms + input.latency_ms + input.vision_age_ms;
     if (input.vision && age < 500U) {
         vision_seen = true;
         vision_at = now - age;
+        return app_motor_steer_needs_init(now) ? STEER_UNCALIBRATED : SILENT;
     }
-    return vision_seen && now - vision_at >= 500U;
+    return vision_seen && now - vision_at >= 500U ? VISION_LOST : SILENT;
 }
 
 static sound_t select_sound(uint32_t now, uint8_t mode)
@@ -52,7 +54,7 @@ static sound_t select_sound(uint32_t now, uint8_t mode)
         ready = true;
         ready_at = now;
     }
-    bool lost = vision_lost(now);
+    sound_t vision = vision_warning(now);
     if (boot == BOARD_RESET_FAILED || power_board_supply_fault() ||
         app_motor_debug_status() == MOTOR_DEBUG_FAULT) { return FAULT; }
     power_board_status_t p;
@@ -63,7 +65,7 @@ static sound_t select_sound(uint32_t now, uint8_t mode)
     if (app_battery_voltage(now) < 22.5f) { return LOW_BATTERY; }
     if (mode <= 2 && ready && now - ready_at >= 200U) {
         if (!power_board_battery_fresh(now) || !app_motor_links_fresh(now)) { return CAN_LOST; }
-        if (lost) { return VISION_LOST; }
+        if (vision != SILENT) { return vision; }
     }
     /* 警報で中断された音列は再開しない。給電音は初回だけ。 */
     if (sound == STARTUP && now - since < 200U) { return STARTUP; }
@@ -86,6 +88,7 @@ static uint16_t tone(uint32_t elapsed)
     case LOW_BATTERY: return elapsed % 404U < 202U ? 2000 : 0;
     case CAN_LOST: return elapsed % 804U >= 402U ? 0 : elapsed % 1608U < 804U ? 500 : 561;
     case VISION_LOST: return elapsed % 84U >= 42U ? 0 : elapsed % 168U < 84U ? 2000 : 2245;
+    case STEER_UNCALIBRATED: return elapsed % 336U >= 168U ? 0 : elapsed % 672U < 336U ? 2000 : 2245;
     default: return 0;
     }
 }

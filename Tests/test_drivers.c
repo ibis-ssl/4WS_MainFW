@@ -587,6 +587,7 @@ static bool inject_range_reply(unsigned int bus)
 
 static bool mock_power_silent;
 static bool mock_slow_steer_can2_silent, mock_steer_can2_invalid;
+static bool mock_g3_uncalibrated;
 static int16_t mock_angle[4];
 static uint8_t mock_initial_angle;
 static uint8_t mock_g0_rpm;
@@ -609,6 +610,10 @@ static void motor_ticks(unsigned int ms, uint16_t key_adc, bool c610_can2, uint8
             const uint16_t first = (uint16_t)(2U * bus);
             if (mock_tick % 10U == 0U) {
                 uint8_t cal[8] = {mock_initial_angle,0,1,3,0,0,1,3};
+                if (bus == 1U && mock_g3_uncalibrated) {
+                    cal[5] = 0x80;
+                    cal[6] = cal[7] = 0;
+                }
                 if (calibration_state == 2U) {
                     cal[1] = 0x80;
                     cal[2] = 0;
@@ -2569,6 +2574,52 @@ static void test_alarm(void)
     motor_ticks(42,4095,true,3);
     assert_tone(2245);
     motor_ticks(164,4095,true,3);
+    assert_tone(0);
+
+    /* J13の有効なVisionとG3だけの未校正。指令更新でも音列は継続する。 */
+    mock_g3_uncalibrated = true;
+    motor_ticks(10,4095,true,3);
+    assert_tone(0);
+    cmd[20]=cmd[21]=0;
+    for (unsigned t=0; t<=672; ++t) {
+        if (t%100 == 0) { assert(app_upper_input_accept(UPPER_CM4,cmd,64,mock_tick)); }
+        motor_ticks(1,4095,true,3);
+        unsigned hz = t < 168 || t == 672 ? 2000 : (t >= 336 && t < 504 ? 2245 : 0);
+        assert_tone(hz);
+    }
+    mock_gpio_low=3;
+    motor_ticks(1,4095,true,3);
+    assert_tone(0);
+    mock_gpio_low=0;
+    motor_ticks(1,4095,true,3);
+    assert_tone(2000);
+    motor_ticks(10,4095,true,2);
+    assert_tone(0);
+    motor_ticks(10,4095,true,3);
+    assert_tone(2000);
+    /* Vision無効時は未校正音を停止し、500 ms到達時にロスト音へ移る。 */
+    cmd[22]=8;
+    assert(app_upper_input_accept(UPPER_CM4,cmd,64,mock_tick));
+    motor_ticks(1,4095,true,3);
+    assert_tone(0);
+    cmd[22]=9; cmd[20]=1; cmd[21]=242;
+    assert(app_upper_input_accept(UPPER_CM4,cmd,64,mock_tick));
+    motor_ticks(2,4095,true,3);
+    assert_tone(2000);
+    motor_ticks(42,4095,true,3);
+    assert_tone(0);
+    cmd[20]=cmd[21]=0;
+    assert(app_upper_input_accept(UPPER_CM4,cmd,64,mock_tick));
+    motor_ticks(60,4095,false,3);
+    assert_tone(500);
+    motor_ticks(5,4095,true,3);
+    assert_tone(2000);
+    mock_g3_uncalibrated = false;
+    motor_ticks(10,4095,true,3);
+    assert_tone(0);
+    cmd[22]=8;
+    assert(app_upper_input_accept(UPPER_CM4,cmd,64,mock_tick));
+    motor_ticks(250,4095,true,3);
     assert_tone(0);
 
     motor_ticks(60,4095,false,3);
