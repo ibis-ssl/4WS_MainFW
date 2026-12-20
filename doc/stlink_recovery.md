@@ -66,7 +66,7 @@ powershell -NoProfile -ExecutionPolicy Bypass -File $tool -Serial $serial -Resta
 
 - `status` の `ms` が進み、`ma=0,0,0,0`、`input_status` の `src=NONE` を確認する。通信復旧だけで駆動を再開しない。
 - `boot=2` は周辺基板の起動確認失敗を示す。RTTが応答していれば[起動処理とCAN接続](atlas_bringup.md)を調べる。
-- Mainをリセットした場合は、駆動前に[操舵初期校正](atlas_bringup.md#j13で操舵を初期校正)を実施し、`boot=1 cal=F esc=F range=F` と温度を確認する。
+- Mainをリセットした場合は、駆動前に[操舵初期化キャリブレーション](atlas_bringup.md#j13で操舵を初期化キャリブレーション)を実施し、`boot=1 cal=F esc=F range=F` と温度を確認する。
 
 ## 書き込み失敗時の確認
 

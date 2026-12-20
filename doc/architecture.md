@@ -15,7 +15,7 @@
 | `Core/` | CubeMX生成の初期化、割り込み入口、起動処理 | `main.c`、`gpio.c`、`spi.c` |
 | `Drivers/` | ST提供のHALとCMSIS | ユーザードライバは追加しない |
 | `Application/Board/` | ピン・HALハンドルの対応、GPIO/ADC/PWM、SPI/CAN/UART転送、HALコールバックの振分け | `board_gpio`、`board_adc`、`board_pwm`、`board_spi`、`board_can` |
-| `Application/Device/` | 接続機器の操作、センサーレジスター、換算・校正、ボタン判定やLED有効極性 | `imu`、`user_input`、`indicator`、`motor_driver` |
+| `Application/Device/` | 接続機器の操作、センサーレジスター、換算・キャリブレーション、ボタン判定やLED有効極性 | `imu`、`user_input`、`indicator`、`motor_driver` |
 | `Application/Protocol/` | CM4・サブ基板通信のフレーム形式、検証、エンコード・デコード | `cm4_packet`、`motor_packet` |
 | `Application/Control/` | 4輪操舵の運動学、フィードバック制御、推定・フィルター | `steering_control`、`drive_control`、`odometry` |
 | `Application/App/` | 起動、周期処理、モード遷移、指令の選択、通信断・異常時の判断、出力の統括 | `app`、`app_mode`、`app_control`、`app_comm` |
@@ -25,7 +25,7 @@
 ## 依存方向
 
 - `App`は`Control`、`Device`、`Protocol`、`Board`の必要なAPIを呼ぶ。CM4の受信処理など、対応する`Device`が不要なら直接`Board`の転送APIを使う。
-- `Device`は`Board`と必要な`Protocol`に依存する。機器内の校正は担当するが、ロボット全体の姿勢推定・制御は`Control`へ置く。
+- `Device`は`Board`と必要な`Protocol`に依存する。機器内のキャリブレーションは担当するが、ロボット全体の姿勢推定・制御は`Control`へ置く。
 - `Control`と`Protocol`はHAL・GPIO・アプリの状態に依存しない。数値・構造体・バイト列を引数で受け渡す。
 - `Board`だけがユーザーコードから生成ヘッダーやHAL/LLを直接使用する。下位層から`App`や`Control`を直接呼ばない。
 - `Core/Src/main.c`は生成初期化と、実装済みの`app_init()`／`app_process()`の呼出しに留める。追加箇所はUSER CODEブロックを使う。

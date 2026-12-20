@@ -29,7 +29,7 @@
 | 上位からの充電・キック・ドリブル。can_ibis.c の sendActuatorCanCmdRun | [試験操作](../power_bringup.md)と指令の読取りは実装済み。実戦出力は未接続。対象基板、駆動方式、充電許可、センサーの採用元、再発射条件、途絶時の停止を決める。Orionの試験設定とAtlasの制限値は異なる |
 | ローカルカメラの横移動補助。ai_comm.c、state_func.c | OrionはUARTの64～70を読み、手動時に検出位置で横速度を補正する。現行の[共通指令](../../specs/common/control_packet.md)では同領域は未定義でSBCがゼロを送る。カメラ搭載、SBCでの補正か別経路か、座標・期限・操作権を決める |
 | 駆動モーターの温度・電流と高温時の加速抑制。state_func.c の motorHighTemp、ai_comm.c | Orionは駆動温度60℃超で加速増強を省く。Atlasはステア温度と電源温度を取得するが、駆動温度は未取得。C610の電流生値とJ13の電流指令は別。温度の測定点、電流換算、欠測時の扱い、制限値を決める |
-| SW7の7・8。state_func.c の latencyCheck、motorCalibration | [7・8は表示専用](local_modes_oled.md)。7の旋回試験には許可・上限・停止条件が必要。8の旧BLDC校正は4WSのステア初期校正と別で、ステア校正は既に3とJ13にある。8に操作を追加する目的を決める |
+| SW7の7・8。state_func.c の latencyCheck、motorCalibration | [7・8は表示専用](local_modes_oled.md)。7の旋回試験には許可・上限・停止条件が必要。8の旧BLDCキャリブレーションは4WSのステア初期化キャリブレーションと別で、ステアキャリブレーションは既に3とJ13にある。8に操作を追加する目的を決める |
 | 通信断での自動再起動。ai_comm.c の commStateCheck | OrionはAI接続実績がありモード2以外でCM4切断が続くと自己リセットする。コメントの3秒と異なり条件は500 Hzで3000回超。AtlasはUART再開と指令失効を実装済み。Main再起動時は周辺も再起動するため、再起動可否と復帰条件を決める |
 | 過電流からの自動復帰とCAN異常の再通知。stop_state_control.c、can_ibis.c | Orionには特定BLDC過電流で最大10回の解除と3秒の停止があり、エラーモード中は両バスへ0x000を繰り返し送る。AtlasはFaultを保持し、電源Fault時の通知は各バスで送信登録成功まで。対象コード、復帰操作、通知周期と他基板の反応を決める |
 | 共通帰還の不足欄。ai_comm.c の sendRobotInfo | [Atlas帰還](../../specs/common/feedback_packet.md)の7～8、18～19、28はゼロ固定。Orionは7～8にエラー補足、18に第2ボール値、28にキック状態を入れる。Atlasでも0x240の2値はOLEDで確認できる。無線に載せる前に発信元、状態定義、受信側との互換性を決める |

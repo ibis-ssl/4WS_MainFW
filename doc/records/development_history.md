@@ -99,7 +99,7 @@ python ./Script/read_oled_timing.py --serial 002D00373033510635393935 --output b
 
 ### 起動ブザーと追加仕様（2026-10-09）
 
-- ユーザー指定でBATT_Vは10 kΩ/1 kΩ分圧の11倍換算、CM4とのSPIではSTM32側slave・CM4側masterと記録。BATT_V取得、基準電圧校正、CM4通信処理は未実装。SPI生成設定は変更していない。
+- ユーザー指定でBATT_Vは10 kΩ/1 kΩ分圧の11倍換算、CM4とのSPIではSTM32側slave・CM4側masterと記録。BATT_V取得、基準電圧キャリブレーション、CM4通信処理は未実装。SPI生成設定は変更していない。
 - 周辺機器と500 Hz制御IRQの開始後に2 kHz・100 msの起動音を追加。待機はせずmainの`buzzer_process()`で停止する。停止はPWM有効・CCR=0でLow出力。PA8の内部プルダウンをBoardが適用し、PWMの一時停止中も浮きを抑える。生成コード・`.ioc`は変更していない。
 - Debug／Releaseビルドと既存HALモック試験成功。App試験に、起動時の2 kHz設定、99 msまではCCR非ゼロ、100 ms以降はCCR=0の確認を追加した。
 - Debug Flash 61,204 byte、Release Flash 35,500 byte、RAMは両構成12,784 byte。同じST-Link SN `002D00373033510635393935`・SWD 1 MHzでDebug FWを書込み・照合・リセット成功。
@@ -112,7 +112,7 @@ python ./Script/read_oled_timing.py --serial 002D00373033510635393935 --output b
 - 対象: STLINK-V3MINIE SN `002D00373033510635393935`、SWD 1 MHz、MCU ID 0x469、電圧3.27 V。参照ELF `build/Debug/4WS_MainFW.elf`。BIN SHA256 `ECA253C45EB7DAC03077C2A3CD5DF9B0E62348AFDD54AC2845199131009775A0`、ソースHEAD `e132551`。
 - 最初の診断値（uptime 70,163 ms）でCAN1受信142,836・解析142,836、CAN2受信296,034・解析252,388を確認。両バスのbus-offは0。CAN2のソフトウェアRX破棄45,780が既に発生していた。
 - CPUを停止しないCOM167・2 Mbps UART観測を約10秒行い、102行を保存。CAN1受信414,182→435,274（+21,092）、CAN2受信854,964→898,406（+43,442）。CAN1破棄0、CAN2破棄132,951→139,727（+6,776）。両bus-off・制御周期超過は0のまま。制御呼出し+5,049を2 ms換算すると約10.10秒、受理速度は概算CAN1約2,089、CAN2約4,302フレーム/秒。CAN2破棄は概算約671フレーム/秒で、SWD停止だけによるものではない。
-- CAN1の解析済みIDは0x202/203、0x212/213、0x222/223、0x232/233、0x502/503。CAN2は0x200/201/204、0x210/211/214、0x220/221/224、0x230/231/240、0x500/501を確認。例: CAN1の0x202は0 rps・3.96847 rad、0x212は23.6092 V、0x222は18/35。CAN2の0x200は0 rps・2.38653 rad、0x210は23.7067 V、0x224は23/24/24。これらは受信・復号値であり、単位・校正精度を実測保証したものではない。
+- CAN1の解析済みIDは0x202/203、0x212/213、0x222/223、0x232/233、0x502/503。CAN2は0x200/201/204、0x210/211/214、0x220/221/224、0x230/231/240、0x500/501を確認。例: CAN1の0x202は0 rps・3.96847 rad、0x212は23.6092 V、0x222は18/35。CAN2の0x200は0 rps・2.38653 rad、0x210は23.7067 V、0x224は23/24/24。これらは受信・復号値であり、単位・キャリブレーション精度を実測保証したものではない。
 - ドライバ統計のRAM取得では両バスrx_invalid=0・rx_errors=0・bus-off=0を確認。ハードウェアFIFO喪失は各1で、途中のSWD診断でCPU停止を伴っているため通常運転の結果とは区別する。受信キューの満杯はソフトウェアの取りこぼしであり、20フレームの容量とmain回収・OLED同期転送などの負荷対策が残る。原因を単一箇所に確定してはいない。
 - 受信キューの生フレームでは0x215/0x216のDLC=4を確認した。現在の電源・Orion解析は8 byte限定なので、この電圧フレームはCAN転送層で受信しても機器状態へ反映されない。0x244（DLC=8）も受信したが、現在の解析対象外。CAN2の受信数と解析受理数の差を通信不良だけとみなさず、これらの形式差も区別する。4 byte電源パケット対応は今回実施していない。
 - 保存先: `build/hardware/can-vio-fixed-1.json`、`can-vio-uart-10s.txt`、`can-vio-uart-summary.json`、`can-vio-states.bin`、`can-vio-samples.bin`、`can-vio-decoded.json`。SWD取得後はCPUを再開した。CAN送信・通信断復帰・bus-off復帰・波形/終端/通信精度は未検証。文書のみ更新したためビルドは実行していない。
@@ -152,7 +152,7 @@ python ./Script/read_oled_timing.py --serial 002D00373033510635393935 --output b
 - `python ./Script/test_drivers.py`成功。旧試験と制御IRQ／ログ周期試験に加え、Orion形式の長さ・NaN/Inf・符号・バス分離・受信鮮度・ms周回、IMUの識別・設定読戻し失敗・再試行・換算・取得停止、OLEDの0x3C/3D検出・ページと列位置・描画範囲・転送中のバッファ保護・転送失敗をHALモックで確認。
 - 対象: STLINK-V3MINIE、SN `002D00373033510635393935`、FW V3J17M11、MCU ID 0x469、STM32G47x/G48x/G414、Flash 512 KB、電圧3.26～3.27 V。ユーザー接続情報はOrion相当CANダミー、旧Orionと同じIMU、SH1106 128x64 OLED。
 - 最初のFlash消去が失敗し、ST-Link USBエラーが発生。USB再接続後、SWD 1 MHzで`build/Debug/4WS_MainFW.elf`の書込み・照合・リセット成功。現在の書込みスクリプトのSWD既定値を1000 kHzにした。
-- `read_monitor.py`でCPUを短時間停止して診断RAMを取得し、その都度再開。`build/hardware/monitor-1.json`、`monitor-2.json`へ保存。uptime 4,104→43,404 ms、IMU WHO_AM_I=0x12、valid=1、取得数1,923→21,332、エラー0。加速度の各軸、角速度の各軸、温度31.06→31.45 °Cを取得した。静止校正・軸向き・精度は未検証。
+- `read_monitor.py`でCPUを短時間停止して診断RAMを取得し、その都度再開。`build/hardware/monitor-1.json`、`monitor-2.json`へ保存。uptime 4,104→43,404 ms、IMU WHO_AM_I=0x12、valid=1、取得数1,923→21,332、エラー0。加速度の各軸、角速度の各軸、温度31.06→31.45 °Cを取得した。静止キャリブレーション・軸向き・精度は未検証。
 - 制御IRQ実行数2,049→21,700、周期超過0、最大463 cycles。SW取得有効、生値4095→4089。SWD停止が時間へ影響するため、これを500 Hzの実時間精度・最悪ジッター測定とは扱わない。ボタン押下は未検証。
 - ST-Link VCPのCOM167を2,000,000 baudで読取り、UARTの継続出力を確認。約2秒で21行を取得し、`build/hardware/uart.txt`へ保存。制御実行数119,299→120,249、IMU取得数117,632→118,570で各エラー0。これは連続動作確認であり、厳密な周期測定ではない。
 - 両CAN受信数0、RX破棄0、FIFO喪失0、bus-off計数0。FDCANは開始状態を確認したが、ダミーからの実データ受信は未確認。

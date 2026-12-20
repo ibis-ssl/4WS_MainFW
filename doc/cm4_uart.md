@@ -17,7 +17,7 @@ Mainで方位とマウスの世界座標変位が計算される。マウスはO
 
 C610のエンコーダー差分を4輪別に積算する。受信間隔が8 msを超えた場合や半回転以上の可能性がある場合は積算をつながず、世代を更新する。Radxaで操舵角と積算値から車輪速度・矛盾度が計算され、Vision観測後の移動量が位置に加算される。値の有効条件は[共通仕様](../specs/common/feedback_packet.md#atlasの移動計測)を参照する。
 
-入力元の優先順位は既存のRTT優先と250 msの鮮度判定を使う。RTTの失効後は新たなUART指令から上位入力を選ぶ。[操舵初期校正](../specs/common/control_packet.md#atlasの操舵初期校正)はUART入力の立ち上がりを監視し、RTTの初期校正と同じ開始条件を使う。継続と中止は[停止判定](../specs/common/safety_stop.md#atlasの操舵初期校正)に従う。SW7=0～2の[極座標手動操作](atlas_bringup.md#j13で極座標手動操作)は専用フラグ付きMode 3または[Mode 5 A1](../specs/common/control_modes.md#four_wheel_steering_target_mode-5)を使う。各輪速度形式は通信確認専用。通常AI指令からの走行は未実装。[J13更新](atlas_update.md)・[実装・検証計画](implementation_plan.md)
+入力元の優先順位は既存のRTT優先と250 msの鮮度判定を使う。RTTの失効後は新たなUART指令から上位入力を選ぶ。[操舵初期化キャリブレーション](../specs/common/control_packet.md#atlasの操舵初期化キャリブレーション)はUART入力の立ち上がりを監視し、RTTの初期化キャリブレーションと同じ開始条件を使う。継続と中止は[停止判定](../specs/common/safety_stop.md#atlasの操舵初期化キャリブレーション)に従う。SW7=0～2の[極座標手動操作](atlas_bringup.md#j13で極座標手動操作)は専用フラグ付きMode 3または[Mode 5 A1](../specs/common/control_modes.md#four_wheel_steering_target_mode-5)を使う。各輪速度形式は通信確認専用。通常AI指令からの走行は未実装。[J13更新](atlas_update.md)・[実装・検証計画](implementation_plan.md)
 
 ## 通信断と自動再起動
 
@@ -30,7 +30,7 @@ C610のエンコーダー差分を4輪別に積算する。受信間隔が8 ms�
 
 ## 機体方位の補正
 
-起動時のZ軸校正が完了すると、その時の方位を0°として500 HzのIMU各点で角速度が積算される。センサーの+Zを上と仮定し、反時計回りを正とする。内部の角度はradに統一し、J13帰還の13～16 byte（先頭を0とする）には±180°の `imu_yaw_deg` が格納される。未校正、取得エラー、100 ms超の欠測時はNaNになる。OLEDのVISIONページには受信角がYAW、推定角がESTとしてミリ度で表示される。
+起動時のZ軸キャリブレーションが完了すると、その時の方位を0°として500 HzのIMU各点で角速度が積算される。センサーの+Zを上と仮定し、反時計回りを正とする。内部の角度はradに統一し、J13帰還の13～16 byte（先頭を0とする）には±180°の `imu_yaw_deg` が格納される。未キャリブレーション、取得エラー、100 ms超の欠測時はNaNになる。OLEDのVISIONページには受信角がYAW、推定角がESTとしてミリ度で表示される。
 
 - 上位入力はRTT優先で、250 msの受信期限に従う。Vision有効時に指令の6～7 byteを `(符号なし値 − 32767) × π / 32767` で換算する。0xFFFFは補正に使わない。
 - 通信遅延、Vision経過時間、指令受信からIMUサンプルまでの時間の合計が500 ms以内で、回転履歴が足りるときだけ補正される。観測後の回転量は補正前のジャイロ積算値から求め、1 msの端数は線形補間する。

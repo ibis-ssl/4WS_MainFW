@@ -2,7 +2,7 @@
 
 2026-12-11、ST-Link `004500293033510735393935` で `build/Release/4WS_MainFW.elf` を書き込み、OpenOCDのVerified OKと再起動を確認。SHA256は `85E3C49C4023E5F52B7AD4D2AC5D3B6BBCC4BCCFABAAA026C93D4D84B3E9F7CC`。ホスト試験はSW7=0・1・2で手動駆動、重複・逆順の拒否、失効・モード変更時の停止を確認した。
 
-全輪を浮かせて固定し、SW7=0で実施した。GUIの入力にDualSenseのL1・Options・R1・左スティックを模擬し、PC（192.168.20.155）からZERO（192.168.20.100）経由でJ13へ送信。RTTは状態確認に使用。起動時から停止送信、モード巡回、校正を確認。初回はCAN2校正通知の経過が2,542 msになりfeedback-staleで中止。再試験では約3.95秒でinit-finished、解除後にcal=F、range=F、esc=Fを確認した。
+全輪を浮かせて固定し、SW7=0で実施した。GUIの入力にDualSenseのL1・Options・R1・左スティックを模擬し、PC（192.168.20.155）からZERO（192.168.20.100）経由でJ13へ送信。RTTは状態確認に使用。起動時から停止送信、モード巡回、キャリブレーションを確認。初回はCAN2キャリブレーション通知の経過が2,542 msになりfeedback-staleで中止。再試験では約3.95秒でinit-finished、解除後にcal=F、range=F、esc=Fを確認した。
 
 ## 浮上での直進指令
 

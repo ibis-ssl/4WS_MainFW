@@ -1,6 +1,6 @@
 # 2026-11-22 RTT GUIの機体手動操作と実機停止確認
 
-全4輪を浮かせて固定し、他の駆動指令元を停止した。`7fbdd5c` のReleaseをMainのST-Link SN `002D00373033510635393935` で書き込み、照合・リセットした。ELF SHA256は `2b0e0ac5d824e065463fd9551226060a0b6d91f6643fdc0c7479808375fe98ac`。操舵初期校正後、SW7=2で `cal=F esc=F range=F boot=1` を確認した。開始前は全輪0 rpm・0 mA。USB-CANはCAN1がCOM46、CAN2がCOM12。CANRushを両方ともClassic CAN 1 Mbpsのlisten-onlyで使用した。
+全4輪を浮かせて固定し、他の駆動指令元を停止した。`7fbdd5c` のReleaseをMainのST-Link SN `002D00373033510635393935` で書き込み、照合・リセットした。ELF SHA256は `2b0e0ac5d824e065463fd9551226060a0b6d91f6643fdc0c7479808375fe98ac`。操舵初期化キャリブレーション後、SW7=2で `cal=F esc=F range=F boot=1` を確認した。開始前は全輪0 rpm・0 mA。USB-CANはCAN1がCOM46、CAN2がCOM12。CANRushを両方ともClassic CAN 1 Mbpsのlisten-onlyで使用した。
 
 GUIと同じパケット生成処理から、RTT経由で以下の指令を約50 Hzで送った。実舵角はCAN帰還の各試行末尾250 msの中央値。G0～G3の順で記載する。
 

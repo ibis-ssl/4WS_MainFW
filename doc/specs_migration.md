@@ -8,18 +8,18 @@
 - AI・CM4・Main・周辺基板の役割と制御分担：[システム構成](../specs/common/system_overview.md)。
 - 上位指令の意味・単位・モード、CM4との転送：[制御パケット](../specs/common/control_packet.md)と[拡張モードの配置](../specs/common/control_modes.md)、[SPI設計案](../specs/proposals/control_modes.md)。
 - Main→CM4→PCの帰還値の意味・配置：[共通feedback](../specs/common/feedback_packet.md)。
-- システムの停止責務・校正情報の提供・電源互換：[Atlasの責務・互換設計](../specs/common/atlas_can.md)。
+- システムの停止責務・キャリブレーション情報の提供・電源互換：[Atlasの責務・互換設計](../specs/common/atlas_can.md)。
 - 既存Orion/電源の互換性の根拠：[Orion CAN](../specs/common/orion_can.md)と[MCU更新](../specs/common/firmware_update.md)。既存定義は変更しない。
 
 上位・システム契約とCAN接続方法を区別する。複数基板に影響するという理由だけで、CAN詳細をspecsへ複製しない。
-例えば「Mainが校正情報を利用できる」はspecs、「約1秒ごとのCAN転送」はMainFW、保存方法はステアFWで管理する。
+例えば「Mainがキャリブレーション情報を利用できる」はspecs、「約1秒ごとのCAN転送」はMainFW、保存方法はステアFWで管理する。
 
 ## MainFWで管理する内容
 
 | 内容 | 正本/参照先 |
 |---|---|
 | Atlas CAN ID・予約・基板/軸/バス割当 | [Atlas CAN詳細案](design/atlas_can.md)、[ID一覧CSV](design/atlas_can_ids.csv) |
-| Main―周辺基板のDLC・byte配置・opcode・CRC・分割・周期・帯域・校正転送 | 同上。まだID最終決定前・未実装 |
+| Main―周辺基板のDLC・byte配置・opcode・CRC・分割・周期・帯域・キャリブレーション転送 | 同上。まだID最終決定前・未実装 |
 | Mainの受理条件・Orion解析との対応差 | [CAN受信](peripherals.md#can受信)、[基礎ドライバ](drivers.md) |
 | ピン・HAL・DMA・IRQ・バッファ・モジュール・ビルド | [ハードウェア](hardware.md)、[コード階層](architecture.md)、[開発](development.md) |
 | 検証記録・旧実装調査 | [検証記録](records/README.md)、[互換調査](driver_compatibility.md) |

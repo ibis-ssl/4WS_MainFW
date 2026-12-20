@@ -6,9 +6,9 @@ STM32G474RET6を使用するRoboCup SSL用4輪ステアリング機体のメイ�
 
 機体内部の高速なフィードバック制御と単純なモード切替を担います。上位SBCとの暫定通信にはJ13のOrion互換UART（1 Mbps・8N1）を使います。通常モードではCM4からのコマンドに従って動作し、出力デバッグモードではボタン操作でアクチュエーターを動かす方針です。指令は共通コマンド、帰還は共通128バイトfeedbackを採用する[設計案](specs/proposals/control_modes.md)があります。[暫定UART仕様](doc/cm4_uart.md)に実装範囲を、[概要](doc/overview.md#通信仕様と実装状況)に将来のSPI案を記載しています。
 
-Classic CAN転送と旧電源基板通信、Orion形式のCANテレメトリー受信、ICM-20602の加速度・角速度・温度取得、SH1106（128x64）の診断表示、UART4デバッグ、Hz指定ブザー、旧HW互換のADCユーザーSWを実装しています。モーターデバッグモードではMain上のボタンからAtlas操舵とC610の速度制御を行えます。J13のUART送受信と[操舵初期校正](doc/atlas_bringup.md#j13で操舵を初期校正)は[実機確認済み](doc/records/2026-12/network_steer_init_20261211.md)です。SW7=0～2で[ネットワーク極座標操作](doc/atlas_bringup.md#j13で極座標手動操作)と[Mode 5 A1](doc/atlas_bringup.md#mode-5-a1)に対応します。低速試験で回転数の振動があり、接地走行は未確認です。通常AI指令による走行とSPI転送は未実装です。
+Classic CAN転送と旧電源基板通信、Orion形式のCANテレメトリー受信、ICM-20602の加速度・角速度・温度取得、SH1106（128x64）の診断表示、UART4デバッグ、Hz指定ブザー、旧HW互換のADCユーザーSWを実装しています。モーターデバッグモードではMain上のボタンからAtlas操舵とC610の速度制御を行えます。J13のUART送受信と[操舵初期化キャリブレーション](doc/atlas_bringup.md#j13で操舵を初期化キャリブレーション)は[実機確認済み](doc/records/2026-12/network_steer_init_20261211.md)です。SW7=0～2で[ネットワーク極座標操作](doc/atlas_bringup.md#j13で極座標手動操作)と[Mode 5 A1](doc/atlas_bringup.md#mode-5-a1)に対応します。低速試験で回転数の振動があり、接地走行は未確認です。通常AI指令による走行とSPI転送は未実装です。
 
-モードスイッチSW7のコードを **3** に設定し、ボタンを一度すべて離します。中央を一度押すと全4軸の初期校正を開始します。左右を押している間は、各軸の許容範囲内で目標角度を毎秒90°ずつ変えます。上／下ではC610全4輪を正／負方向へ回します。CAN1にステア基板ID 0とC610 ID 1・2、CAN2にステア基板ID 1とC610 ID 3・4、電源基板を接続します。[操作と確認手順](doc/atlas_bringup.md#モーターデバッグの操作)
+モードスイッチSW7のコードを **3** に設定し、ボタンを一度すべて離します。中央を一度押すと全4軸の初期化キャリブレーションを開始します。左右を押している間は、各軸の許容範囲内で目標角度を毎秒90°ずつ変えます。上／下ではC610全4輪を正／負方向へ回します。CAN1にステア基板ID 0とC610 ID 1・2、CAN2にステア基板ID 1とC610 ID 3・4、電源基板を接続します。[操作と確認手順](doc/atlas_bringup.md#モーターデバッグの操作)
 
 車輪を浮かせた状態でG0だけの速度制御を比較する場合は `uv run c610-bench --arm` を使用します。[比較試験の手順](doc/atlas_bringup.md#c610のg0比較試験)
 
@@ -20,7 +20,7 @@ CANはVIO修正後の2026-10-09に両バスの実機受信とOrion形式の解�
 
 [LEDの状態表示](doc/drivers.md#ledの状態表示)でJ13、CAN1、CAN2、電源基板の疎通を確認できます。未受信・途絶時は消灯し、正常時は1秒ごとに250 ms、異常時は200 msごとに100 ms点灯します。
 
-追加SW（PC13～15）は内部プルアップを設定済みです。5方向ボタンのビット割当はbit 0から中央・下・右・上・左です。OLEDはSW7の `0～2` で共通の上位制御診断を表示し、左右で分類、上下で詳細を選び、中央で概要に戻ります。[9分類・29画面](doc/design/local_modes_oled.md#上位画面の操作と一覧)のうち、異常履歴・CAN受信詳細・Orion互換受信では中央長押しで表示項目を選びます。`3～9` は各試験・保守の固定画面です。上位の詳細ページで基板のFW識別情報と操舵校正値を確認できます。4.1で各軸の温度と各ステア基板の電圧、5.3で電源基板と両ステア基板の電圧、[バッテリー参照値](doc/power_bringup.md#バッテリー電圧の参照)を確認できます。[SW7とOLEDの表示設計](doc/design/local_modes_oled.md)
+追加SW（PC13～15）は内部プルアップを設定済みです。5方向ボタンのビット割当はbit 0から中央・下・右・上・左です。OLEDはSW7の `0～2` で共通の上位制御診断を表示し、左右で分類、上下で詳細を選び、中央で概要に戻ります。[9分類・29画面](doc/design/local_modes_oled.md#上位画面の操作と一覧)のうち、異常履歴・CAN受信詳細・Orion互換受信では中央長押しで表示項目を選びます。`3～9` は各試験・保守の固定画面です。上位の詳細ページで基板のFW識別情報と操舵キャリブレーション値を確認できます。4.1で各軸の温度と各ステア基板の電圧、5.3で電源基板と両ステア基板の電圧、[バッテリー参照値](doc/power_bringup.md#バッテリー電圧の参照)を確認できます。[SW7とOLEDの表示設計](doc/design/local_modes_oled.md)
 
 PCのRTT GUIは `uv run main-rtt-gui` で起動し、ST-Linkが1台なら自動接続します。手動操作では接続中のDualSenseを自動検出して優先します。並進は左スティックまたは十字キーで操作できます。DualSenseの速度上限と外周速度の初期値は各3.00 m/sです。実機SW7に応じた5方向ボタン操作と、単発・連続の上位指令も送れます。速度は最大5 m/s、進行方向は±360°、送信レートは50～200 Hz（初期値50 Hz）。[RTT GUIの起動と操作](doc/atlas_bringup.md#rtt-gui) · [PCツール一覧](Tool/README.md)
 
@@ -34,7 +34,7 @@ IMUの専用コマンドでも公称500 HzのCSVを記録できます。`uv run 
 
 ユーザーコードは`Application/`に配置します。実装仕様とAPIは[基礎ドライバ](doc/drivers.md)、追加機器は[CAN・IMU・OLED](doc/peripherals.md)、配置方針は[コード階層](doc/architecture.md)を参照してください。Main起動時は電源基板とステア2基板へ再起動を要求し、C610へ0 Aを送ります。電源基板には昇圧・キッカーの充電停止を送り、通常給電はCAN2のPowerOnで維持します。[ブザー](doc/drivers.md#ブザー)は起動時に4音、初回給電時に6音が鳴ります。[起動時の周辺基板リセット](doc/atlas_bringup.md#起動時の周辺基板リセット) · [検証記録](doc/records/README.md)
 
-IMUは起動時にジャイロZ軸を静止校正します。UART4の `ODOM`（`5`）で校正の進捗と補正後の角速度、`MOUSE`（`4`）でCAN2のマウスセンサー単独の累積変位を確認できます。表示距離は400 CPIでの暫定換算です。[センサーの実装仕様](doc/peripherals.md)
+IMUは起動時にジャイロZ軸を静止キャリブレーションします。UART4の `ODOM`（`5`）でキャリブレーションの進捗と補正後の角速度、`MOUSE`（`4`）でCAN2のマウスセンサー単独の累積変位を確認できます。表示距離は400 CPIでの暫定換算です。[センサーの実装仕様](doc/peripherals.md)
 
 BATT_Vは10 kΩ/1 kΩ分圧（電池電圧はADC端子電圧の11倍）です。BATT_V取得は未実装で、機器間の通信条件と未決事項は[specsの設計案](specs/proposals/control_modes.md)で管理します。
 
@@ -67,7 +67,7 @@ powershell -NoProfile -ExecutionPolicy Bypass -File ./Script/build.ps1 -Configur
 |---|---|
 | [Atlas／C610結合開発](doc/atlas_bringup.md) | 2バスの割当、ステア側の確認結果、Main実装の着手順、CANキャプチャ診断 |
 | [Atlas CAN帯域・FD比較](doc/design/atlas_can_bandwidth.md) | 2バス構成の負荷と計算条件。FD案は非採用の比較履歴 |
-| [状態・基板制御・校正通知案](doc/design/atlas_steering_control.md) | coast停止、通信復帰、HW故障ラッチ、SPI操舵角、要求状態と1 Hz通知の実装済み形式 |
+| [状態・基板制御・キャリブレーション通知案](doc/design/atlas_steering_control.md) | coast停止、通信復帰、HW故障ラッチ、SPI操舵角、要求状態と1 Hz通知の実装済み形式 |
 | [Classic 2軸16 bit集約](doc/design/atlas_can_classic16.md) | 目標＋電流/Duty上限を2軸8 byteへ同送。Mainのデバッグでは角度指令を使用 |
 | [共通仕様との管理境界](doc/specs_migration.md) | specsとFW側の管理範囲、共通コマンドと未実装範囲 |
 | [概要](doc/overview.md) | ボードの役割、動作モード、旧世代の参照先、現在の実装状況 |
