@@ -16,7 +16,7 @@ typedef enum {
 typedef struct {
     reset_phase_t phase;
     uint32_t request_at;
-    uint8_t offset, sequence;
+    uint8_t offset, sequence, reset_attempts;
     bool zero_submitted, coast_submitted;
 } board_reset_t;
 
@@ -98,7 +98,9 @@ static void send_request(board_can_bus_t bus, uint32_t now, uint8_t opcode, uint
     board_reset_t *board = &boards[bus];
     uint8_t data[8];
     atlas_encode_rpc(data, opcode, RPC_TAG, board->sequence + 1U, field);
-    if (board_can_send_immediate(bus, (uint16_t)(0x5D0U + board->offset), data, 8)) {
+    uint16_t id = (uint16_t)(0x5D0U + board->offset);
+    if (opcode == ATLAS_RESET ? board_can_send_tracked(bus, id, data) : board_can_send_immediate(bus, id, data, 8)) {
+        if (opcode == ATLAS_RESET) { board->reset_attempts = 1; }
         board->sequence++;
         board->request_at = now;
         board->phase = reply_phase;
@@ -144,7 +146,7 @@ static void reset_steering(board_can_bus_t bus, uint32_t now)
 {
     board_reset_t *board = &boards[bus];
     uint32_t elapsed = now - board->request_at;
-    /* CAN2の初回照会を給電開始時の保護値送信と分ける。リセットの再送はしない。 */
+    /* CAN2の初回照会を給電開始時の保護値送信と分ける。 */
     if (bus == BOARD_CAN_2 && now - power_at < POWER_SETTLE_MS + 13U) { return; }
     switch (board->phase) {
     case FIND_BOARD:
@@ -157,8 +159,16 @@ static void reset_steering(board_can_bus_t bus, uint32_t now)
         send_request(bus, now, ATLAS_RESET, 0, WAIT_RESET_ACK);
         break;
     case WAIT_RESET_ACK:
-        /* 実行済みのMCUへ再送しない。ACKがない場合は出力禁止を維持する。 */
+        /* ACK欠落だけでは再送しない。調停負け等で未送信が確定した枠だけを再投入する。 */
         if (elapsed >= RPC_TIMEOUT_MS) { fail_board(bus, ACK_TIMEOUT); }
+        else if (elapsed < 10U && board->reset_attempts < 3U &&
+                 elapsed >= (board->reset_attempts == 1U ? 2U : 5U) && board_can_tracked_unsent(bus)) {
+            uint8_t data[8];
+            atlas_encode_rpc(data, ATLAS_RESET, RPC_TAG, board->sequence, 0);
+            if (board_can_send_tracked(bus, (uint16_t)(0x5D0U + board->offset), data)) {
+                board->reset_attempts++;
+            }
+        }
         break;
     case WAIT_REBOOT:
         if (elapsed >= REBOOT_SETTLE_MS) { board->phase = CHECK_BOARD; }

@@ -118,8 +118,8 @@ U_BTNの複数押下は識別しません。判定した方向に対応するビ
 | 機能 | 現在の設定 |
 |---|---|
 | ADC1 | IN3 U_BTN、12 bit、PCLK/4、連続、640.5 cycles、4倍平均、DMA1 Channel1循環 |
-| FDCAN1 | Normal、Classic、自動再送、1 Mbit/s |
-| FDCAN2 | Normal、Classic、自動再送、1 Mbit/s |
+| FDCAN1 | Normal、Classic、自動再送禁止、1 Mbit/s |
+| FDCAN2 | Normal、Classic、自動再送禁止、1 Mbit/s |
 | I2C1 | 7 bit address、400 kHz設定、timing `0x60400D28`。`.ioc`・生成コード・Boardの値は一致。PB7/PA15の内部プルアップはBoardが実行時に適用 |
 | LPUART1 | J13、1,000,000 baud、8-N-1、フロー制御なし、RX DMA1 Channel3／TX DMA1 Channel4 |
 | UART4 | デバッグ、2,000,000 baud、8-N-1、TX DMA1 Channel2、RX 1 byte割り込み |

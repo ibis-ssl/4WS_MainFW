@@ -16,6 +16,7 @@ typedef struct {
     board_can_stats_t stats;
     uint32_t immediate_buffers;
     uint16_t immediate_ids[3];
+    uint8_t tracked;
     bool started;
 } can_state_t;
 static can_state_t states[BOARD_CAN_COUNT];
@@ -41,6 +42,7 @@ static bool submit(unsigned int bus, uint16_t id, const uint8_t *data, uint8_t l
         return false;
     }
     uint32_t buffer = HAL_FDCAN_GetLatestTxFifoQRequestBuffer(handles[bus]);
+    if (s->tracked == buffer) { s->tracked = 0; }
     if (immediate) {
         s->immediate_buffers |= buffer;
         for (unsigned int i = 0; i < 3U; ++i) {
@@ -131,6 +133,27 @@ bool board_can_send_immediate(board_can_bus_t bus, uint16_t id, const uint8_t da
     board_critical_exit(lock);
     return sent;
 }
+bool board_can_send_tracked(board_can_bus_t bus, uint16_t id, const uint8_t data[8])
+{
+    if ((unsigned)bus >= BOARD_CAN_COUNT) { return false; }
+    uint32_t lock = board_critical_enter();
+    bool sent = board_can_send_immediate(bus, id, data, 8);
+    if (sent) { states[bus].tracked = (uint8_t)HAL_FDCAN_GetLatestTxFifoQRequestBuffer(handles[bus]); }
+    board_critical_exit(lock);
+    return sent;
+}
+
+bool board_can_tracked_unsent(board_can_bus_t bus)
+{
+    if ((unsigned)bus >= BOARD_CAN_COUNT) { return false; }
+    uint32_t lock = board_critical_enter();
+    uint32_t mask = states[bus].tracked;
+    FDCAN_GlobalTypeDef *can = handles[bus]->Instance;
+    bool unsent = mask && !(can->TXBRP & mask) && (can->TXBCF & mask) && !(can->TXBTO & mask);
+    board_critical_exit(lock);
+    return unsent;
+}
+
 void board_can_cancel_immediate(board_can_bus_t bus)
 {
     if ((unsigned int)bus >= BOARD_CAN_COUNT) { return; }

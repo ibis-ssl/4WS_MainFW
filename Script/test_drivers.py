@@ -48,7 +48,7 @@ subprocess.run([str(exe), 'led'], check=True, cwd=out)
 subprocess.run([str(exe), 'app'], check=True, cwd=out)
 subprocess.run([str(exe), 'peripherals'], check=True, cwd=out)
 subprocess.run([str(exe), 'motor'], check=True, cwd=out)
-for case in ('boot', 'boot-reply', 'boot-fault'):
+for case in ('boot', 'boot-reply', 'boot-fault', 'boot-arbitration'):
     subprocess.run([str(exe), case], check=True, cwd=out)
 subprocess.run([str(exe), 'update'], check=True, cwd=out)
 subprocess.run([str(exe), 'power'], check=True, cwd=out)

@@ -59,7 +59,8 @@ void HAL_NVIC_DisableIRQ(IRQn_Type irq);
 void HAL_NVIC_ClearPendingIRQ(IRQn_Type irq);
 #define __HAL_RCC_DMA1_CLK_ENABLE() ((void)0)
 #define __HAL_RCC_DMAMUX1_CLK_ENABLE() ((void)0)
-typedef struct { unsigned int index; } FDCAN_HandleTypeDef;
+typedef struct { uint32_t TXBRP, TXBCF, TXBTO; } FDCAN_GlobalTypeDef;
+typedef struct { unsigned int index; FDCAN_GlobalTypeDef *Instance; } FDCAN_HandleTypeDef;
 extern FDCAN_HandleTypeDef hfdcan1, hfdcan2;
 typedef struct { uint32_t IdType, FilterIndex, FilterType, FilterConfig, FilterID1, FilterID2; } FDCAN_FilterTypeDef;
 typedef struct { uint32_t Identifier, IdType, TxFrameType, DataLength, ErrorStateIndicator,

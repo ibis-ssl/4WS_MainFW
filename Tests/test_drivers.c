@@ -45,7 +45,8 @@ mock_core_debug_t mock_core_debug;
 mock_dwt_t mock_dwt;
 static uint32_t irq_priorities[MOCK_IRQ_COUNT], uart_transfers;
 void TIM6_DAC_IRQHandler(void);
-FDCAN_HandleTypeDef hfdcan1 = {0}, hfdcan2 = {1};
+static FDCAN_GlobalTypeDef can_regs[2];
+FDCAN_HandleTypeDef hfdcan1 = {0, &can_regs[0]}, hfdcan2 = {1, &can_regs[1]};
 UART_HandleTypeDef huart4, hlpuart1;
 ADC_HandleTypeDef hadc1;
 static TIM_TypeDef timer;
@@ -528,7 +529,7 @@ static void inject(unsigned int bus, uint16_t id, const uint8_t data[8])
 
 static const board_can_frame_t *latest_tx(unsigned int bus, uint16_t id);
 static bool skip_first_reset_ack, use_second_bus_alternate_offset;
-static bool retry_reset_reply, startup_fault;
+static bool retry_reset_reply, startup_fault, lose_reset_tx;
 static uint32_t first_ack_at;
 
 static bool inject_startup_reply(unsigned int bus)
@@ -541,6 +542,14 @@ static bool inject_startup_reply(unsigned int bus)
     if (retry_reset_reply && bus == 1U && request->data[1] == 31U) {
         if (!first_ack_at) { first_ack_at = mock_tick; }
         if (mock_tick - first_ack_at < 5U) { return false; }
+    }
+    if (lose_reset_tx && bus == 0U && request->data[1] == 31U) {
+        if (!first_ack_at) {
+            first_ack_at = mock_tick;
+            can_regs[0].TXBCF=latest_buffer[0];
+        }
+        if (latest_buffer[0] == can_regs[0].TXBCF) { return false; }
+        can_regs[0].TXBTO=latest_buffer[0];
     }
     last_sequence[bus] = request->data[3];
     if (skip_first_reset_ack && bus == 0U && request->data[1] == 31U) { return false; }
@@ -722,6 +731,25 @@ static void test_startup_reset_failure(void)
     assert(strcmp(rtt_output, "BOOT state=2 S0=ACK S1=OK\n") == 0);
     assert(app_motor_debug_status() == MOTOR_DEBUG_FAULT);
     assert_stop(0); assert_stop(1);
+}
+
+static void test_reset_arbitration(void)
+{
+    lose_reset_tx=true;
+    assert(app_init());
+    motor_ticks(1000,4095,true,3);
+    assert(app_board_reset_status()==BOARD_RESET_READY);
+    assert(count_reset_tx(0,0x5E0U)==2 && count_reset_tx(1,0x5D0U)==1);
+    uint8_t data[8]={0};
+    can_free[0]=3;
+    assert(board_can_send_tracked(0,0x5E0U,data));
+    uint32_t mask=latest_buffer[0];
+    can_regs[0]=(FDCAN_GlobalTypeDef){.TXBRP=mask,.TXBCF=mask};
+    assert(!board_can_tracked_unsent(0));
+    can_regs[0].TXBRP=0;
+    assert(board_can_tracked_unsent(0));
+    can_regs[0].TXBTO=mask;
+    assert(!board_can_tracked_unsent(0));
 }
 
 static void test_startup_reply(bool fault)
@@ -2593,6 +2621,7 @@ int main(int argc, char **argv)
     if (argc>1 && strcmp(argv[1],"led")==0) { test_led(); puts("PASS: LED"); return 0; }
     if (argc>1 && strcmp(argv[1],"app")==0) { test_app_periodic(); puts("PASS: 500 Hz ISR and 10 Hz main logging"); return 0; }
     if (argc>1 && strcmp(argv[1],"motor")==0) { test_motor_debug(); puts("PASS: Atlas/C610 motor debug, bus routing and stops"); return 0; }
+    if (argc>1 && strcmp(argv[1],"boot-arbitration")==0) { test_reset_arbitration(); puts("PASS: RESET arbitration"); return 0; }
     if (argc>1 && strcmp(argv[1],"boot-reply")==0) { test_startup_reply(false); puts("PASS: RESET reply retry"); return 0; }
     if (argc>1 && strcmp(argv[1],"boot-fault")==0) { test_startup_reply(true); puts("PASS: post-reset fault"); return 0; }
     if (argc>1 && strcmp(argv[1],"boot")==0) { test_startup_reset_failure(); puts("PASS: startup reset timeout, offset fallback and interlock"); return 0; }
