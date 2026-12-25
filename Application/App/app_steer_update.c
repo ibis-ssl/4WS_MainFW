@@ -1,5 +1,6 @@
 /* ステア従来ブートとOFWブートの停止待ち更新。全イメージの検証後にだけ対象へ書込みを開始する。 */
 #include "App/app_steer_update.h"
+#include "App/app_sub_update.h"
 #include "App/app_update_buffer.h"
 #include "App/app_board_reset.h"
 #include "App/app_motor_debug.h"
@@ -66,7 +67,8 @@ static void advance(update_step_t step)
 
 bool app_steer_update_locked(void)
 {
-    return state.state == STEER_UPDATE_STAGING || state.state == STEER_UPDATE_RUNNING ||
+    /* Sub更新時もステア更新と同じ駆動禁止・給電維持の条件を使う。 */
+    return app_sub_update_locked() || state.state == STEER_UPDATE_STAGING || state.state == STEER_UPDATE_RUNNING ||
         (state.state == STEER_UPDATE_FAILED && target_changed);
 }
 
@@ -74,7 +76,7 @@ steer_update_status_t app_steer_update_status(void) { return state; }
 
 bool app_steer_update_begin(uint8_t board, uint32_t size, uint32_t crc, uint32_t now)
 {
-    if (board >= BOARD_CAN_COUNT || size < TAG_OFFSET + 8U || size > CAPACITY ||
+    if (app_sub_update_locked() || board >= BOARD_CAN_COUNT || size < TAG_OFFSET + 8U || size > CAPACITY ||
         state.state == STEER_UPDATE_STAGING || state.state == STEER_UPDATE_RUNNING ||
         app_board_reset_status() == BOARD_RESET_PENDING || !app_motor_debug_idle() ||
         app_power_update_locked() || !app_power_features_bench_idle() ||

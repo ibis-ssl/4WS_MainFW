@@ -9,6 +9,7 @@
 #include "App/app_upper_input.h"
 #include "Board/board_cm4_uart.h"
 #include "Board/board_spi_probe.h"
+#include "App/app_sub_update.h"
 #include "Device/power_board.h"
 #include "Protocol/cm4_uart_packet.h"
 #include <math.h>
@@ -88,6 +89,7 @@ void app_cm4_uart_receive(uint32_t now)
     bool discontinuity;
     size_t count = board_cm4_uart_read(bytes, sizeof(bytes), &discontinuity);
 #ifdef ATLAS_SPI
+    if (app_sub_update_locked()) { rx.used = 0; return; }
     /* J13は保守専用。SPIはCSごとに独立して検査し、別転送の断片を連結しない。 */
     for (size_t i = 0; i < count; ++i) {
         if (discontinuity && i == 0) rx.used = 0;

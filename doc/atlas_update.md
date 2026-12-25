@@ -1,4 +1,12 @@
-# Radxa ZEROからのFW更新
+# 上位SBCからのFW更新
+
+## Cubie A7ZからAtlas Subを更新する
+
+`Script/build_atlas.ps1 -Spi` の構成で、J15の[保守転送](../specs/common/atlas_spi.md#atlas-subの保守転送)を使う。対象はCAN1のAtlas Sub 1台に限定する。CAN2の0x204はC610に割り当てる。通常のSubの回転数は0x204、電圧は0x214、ボールセンサーは0x240で通知される。
+
+PCでOrion_CM4の `cm4/firmware/atlas_sub_remote.py` を使い、info、plan、applyの順に実行する。Mainでは `app_sub_update` が送信完了を追跡し、調停で未送信になったフレームの再投入と応答照合を担当する。Subの更新中はステア更新と同じ駆動禁止と給電維持の条件を使う。消去後に失敗した場合は電源を維持し、同じ.asbで再開する。ASB1APP1と版・CRC、通常帰還の復帰を確認する。
+
+## Radxa ZEROからのFW更新
 
 J13の配線は[上位UART](cm4_uart.md)、フレームと停止条件は[AtlasのJ13更新仕様](../specs/common/atlas_firmware_update.md)を参照する。Radxaで実行するツールはOrion_CM4の `cm4/firmware/atlas_updater.py`。通常のブリッジを停止し、1台ずつ更新する。
 

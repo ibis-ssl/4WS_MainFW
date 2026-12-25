@@ -56,6 +56,7 @@ target_sources(${CMAKE_PROJECT_NAME} PRIVATE
     Application/App/app_update_buffer.c
     Application/App/app_power_update.c
     Application/App/app_steer_update.c
+    Application/App/app_sub_update.c
     Application/App/app_monitor.c
     Application/App/app_oled_rx.c
     Application/App/app_oled_pages.c

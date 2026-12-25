@@ -1,6 +1,6 @@
 # 上位通信の選択
 
-Cubie A7Zには `Script/build_atlas.ps1 -Spi` で作成したA/B用FWを使う。CMakeでは `ATLAS_SPI=ON` に相当する。Mainの[J15](hardware.md#spiとcs)で[指令・帰還](../specs/common/atlas_spi.md)を扱う。MainのJ13は[保守要求](atlas_update.md)専用で、SPIからFW更新はできない。スイッチを省略したビルドではJ13で指令・帰還と保守要求を扱い、J15は疎通試験に使う。
+Cubie A7Zには `Script/build_atlas.ps1 -Spi` で作成したA/B用FWを使う。CMakeでは `ATLAS_SPI=ON` に相当する。Mainの[J15](hardware.md#spiとcs)で[指令・帰還](../specs/common/atlas_spi.md)を扱う。MainのJ13は[保守要求](atlas_update.md)専用で、[Atlas Subの更新](atlas_update.md#cubie-a7zからatlas-subを更新する)にはJ15を使う。Main自身の更新にはJ13を使う。スイッチを省略したビルドではJ13で指令・帰還と保守要求を扱い、J15は疎通試験に使う。
 
 SPI版では[受信DMA](drivers.md#j15のspi2指令と帰還)から取得した指令をCS区間ごとに検査する。空読みでは受理番号も受信時刻も更新されない。帰還の周期番号は生成ごとに進む。以下の上位入力、通信断判定と帰還の内容は両構成で共通とする。
 

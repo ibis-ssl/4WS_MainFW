@@ -10,6 +10,26 @@ enum { SIZE = SPI_BATCH };
 static uint8_t command[SPI_COMMAND], feedback[SPI_BATCH];
 static volatile bool pending, ready;
 static volatile uint32_t arrived;
+static uint8_t sub_request[SPI_SUB], sub_reply[SPI_SUB];
+static volatile bool sub_pending;
+
+bool board_spi_sub_read(uint8_t *data)
+{
+    if (!sub_pending) return false;
+    HAL_NVIC_DisableIRQ(EXTI9_5_IRQn);
+    memcpy(data, sub_request, SPI_SUB);
+    sub_pending = false;
+    HAL_NVIC_EnableIRQ(EXTI9_5_IRQn);
+    return true;
+}
+
+void board_spi_sub_reply(const uint8_t *data)
+{
+    HAL_NVIC_DisableIRQ(EXTI9_5_IRQn);
+    memcpy(sub_reply, data, SPI_SUB);
+    __DMB();
+    HAL_NVIC_EnableIRQ(EXTI9_5_IRQn);
+}
 
 /* メインループとの受け渡しはEXTIだけを短時間マスクする。滞留した指令を再生しない。 */
 bool board_spi_read(uint8_t *data)
@@ -77,7 +97,14 @@ void EXTI9_5_IRQHandler(void)
     unsigned length = sizeof(rx) - in.Instance->CNDTR;
     memset(tx, 0, SIZE);
 #ifdef ATLAS_SPI
-    if (length == SIZE) {
+    if (length == SPI_SUB) {
+        if (!memcmp(rx, "SUB1", 4)) {
+            memcpy(sub_request, rx, SPI_SUB);
+            __DMB();
+            sub_pending = true;
+        }
+        memcpy(tx, sub_reply, SPI_SUB);
+    } else if (length == SIZE) {
         if (rx[0] == 0xfeU) {
             memcpy(command, rx, sizeof(command));
             arrived = HAL_GetTick();
