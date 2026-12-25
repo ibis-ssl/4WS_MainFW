@@ -4,7 +4,7 @@
 
 STM32G474RET6を使用するRoboCup SSL用4輪ステアリング機体のメイン制御ボード向けファームウェアです。STM32CubeMXが生成した初期化コードとCMakeプロジェクトを土台にしています。
 
-上位SBCとの[指令・帰還](doc/cm4_uart.md)は全構成でJ15 SPI2を使います。Mainの更新にはJ13 UART、Atlas Subの更新にはJ15 SPI2とCAN1を使います。
+上位SBCとの[指令・帰還](doc/cm4_uart.md)は全構成でJ15 SPI2を使います。Cubie A7Zからの[FW更新](doc/atlas_update.md)にはJ15 SPI2を使います。Radxa ZEROではJ13 UARTからMain、ステア、電源を更新できます。
 
 Classic CAN転送と旧電源基板通信、Orion形式のCANテレメトリー受信、ICM-20602の加速度・角速度・温度取得、SH1106（128x64）の診断表示、UART4デバッグ、Hz指定ブザー、旧HW互換のADCユーザーSWを実装しています。モーターデバッグモードではMain上のボタンからAtlas操舵とC610の速度制御を行えます。旧UART構成でのJ13の送受信と[操舵初期化キャリブレーション](doc/atlas_bringup.md#j13で操舵を初期化キャリブレーション)は[実機確認済み](doc/records/2026-12/network_steer_init_20261211.md)です。SW7=0～2で[ネットワーク極座標操作](doc/atlas_bringup.md#j13で極座標手動操作)と[Mode 5 A1](doc/atlas_bringup.md#mode-5-a1)に対応します。低速試験で回転数の振動があり、接地走行は未確認です。[J15のSPI2](doc/hardware.md)ではPCからの停止指令と帰還の往復を確認しました。通常AI走行は未実装です。
 

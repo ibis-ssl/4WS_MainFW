@@ -1,4 +1,4 @@
-# J13更新用のブート、スロット別アプリと初回導入BINを生成する。
+# J15 SPI・J13 UART更新用のブート、スロット別アプリと初回導入BINを生成する。
 $ErrorActionPreference = 'Stop'
 Set-Location (Join-Path $PSScriptRoot '..')
 New-Item -ItemType Directory -Force build | Out-Null

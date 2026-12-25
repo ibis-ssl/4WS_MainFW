@@ -3,4 +3,5 @@
 #include <stdbool.h>
 #include <stdint.h>
 bool app_atlas_request(const uint8_t *p, uint32_t now);
+bool app_atlas_spi(uint32_t now);
 bool app_atlas_reply(void);

@@ -11,6 +11,28 @@ static volatile bool pending, ready;
 static volatile uint32_t arrived;
 static uint8_t sub_request[SPI_SUB], sub_reply[SPI_SUB];
 static volatile bool sub_pending;
+#ifdef ATLAS_SLOT
+static uint8_t fw_request[SPI_FW], fw_reply[SPI_FW];
+static volatile bool fw_pending;
+
+bool board_spi_fw_read(void *data)
+{
+    if (!fw_pending) return false;
+    HAL_NVIC_DisableIRQ(EXTI9_5_IRQn);
+    memcpy(data, fw_request, SPI_FW);
+    fw_pending = false;
+    HAL_NVIC_EnableIRQ(EXTI9_5_IRQn);
+    return true;
+}
+
+void board_spi_fw_reply(const void *data)
+{
+    HAL_NVIC_DisableIRQ(EXTI9_5_IRQn);
+    memcpy(fw_reply, data, SPI_FW);
+    __DMB();
+    HAL_NVIC_EnableIRQ(EXTI9_5_IRQn);
+}
+#endif
 
 bool board_spi_sub_read(uint8_t *data)
 {
@@ -99,6 +121,15 @@ void EXTI9_5_IRQHandler(void)
             sub_pending = true;
         }
         memcpy(tx, sub_reply, SPI_SUB);
+#ifdef ATLAS_SLOT
+    } else if (length == SPI_FW) {
+        if (!memcmp(rx, "AFW1", 4) && !fw_pending) {
+            memcpy(fw_request, rx, SPI_FW);
+            __DMB();
+            fw_pending = true;
+        }
+        memcpy(tx, fw_reply, SPI_FW);
+#endif
     } else if (length == SIZE) {
         if (rx[0] == 0xfeU) {
             memcpy(command, rx, sizeof(command));

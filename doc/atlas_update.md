@@ -1,5 +1,13 @@
 # 上位SBCからのFW更新
 
+## Cubie A7ZからJ15で更新する
+
+A7ZのSPI2とMainのJ15を接続し、[SPIの保守転送](../specs/common/atlas_spi.md#mainステア電源の保守転送)で更新する。MainはSPI対応のブートとA/Bアプリを組み合わせる。初回は[Mainの初回導入](#mainの初回導入)に従う。更新時はPCのOrion_CM4で `uv run --frozen --extra fleet python -m host.apps.atlas_update --machine-no 0 info` を実行する。ビルド、差分確認、書き込み、復旧方法は同リポジトリの `doc/firmware_update.md` に記載する。
+
+- Mainでは `app_atlas_update` が停止条件と稼働CRCを検査する。SPIから移行すると `BOOT_REQUEST_SPI` と稼働スロットがバックアップレジスタに保存される。ブートの `boot_spi_update` はHSI 16 MHz、SPI2、DMA1のチャネル5・6を使い、PC6で転送長を判定する。J13用の `boot_uart_update` とFlashの処理を `boot_update` で共有する。
+- 起動後に稼働側、サイズ、CRC32C、ビルドID、周辺起動成功が確認されると仮起動が確定される。起動中のスロット、ブート本体、設定領域は通常の更新対象に含めない。仮起動を手動で確定する場合はビルドし直さず、同じA/Bを指定する。
+- ステアID 0はCAN1、ID 1と電源はCAN2を使う。消去応答がなくても未消去とは判断できない。Mainをリセットせずに給電を維持し、同じ基板と同じファイルで復旧する。CAN基板の書き込みが終わるまで他の更新、RTT、GUIを操作しない。
+
 ## Cubie A7ZからAtlas Subを更新する
 
 `Script/build_atlas.ps1` の構成で、J15の[保守転送](../specs/common/atlas_spi.md#atlas-subの保守転送)を使う。対象はCAN1のAtlas Sub 1台に限定する。CAN2の0x204はC610に割り当てる。通常のSubの[ESC速度生値](received_data.md)は0x204、電圧は0x214、ボールセンサーは0x240で通知される。
@@ -8,7 +16,7 @@ PCでOrion_CM4の `cm4/firmware/atlas_sub_remote.py` を使い、info、plan、a
 
 ## Radxa ZEROからのFW更新
 
-Mainの更新にはJ15とは別にJ13を配線する。J13の配線は[保守UART](cm4_uart.md)、フレームと停止条件は[AtlasのJ13更新仕様](../specs/common/atlas_firmware_update.md)を参照する。Radxaで実行するツールはOrion_CM4の `cm4/firmware/atlas_updater.py`。通常のブリッジを停止し、1台ずつ更新する。
+ZEROのUART経路ではJ13を配線する。J13の配線は[保守UART](cm4_uart.md)、フレームと停止条件は[Atlasの更新仕様](../specs/common/atlas_firmware_update.md)を参照する。Radxaで実行するツールはOrion_CM4の `cm4/firmware/atlas_updater.py`。通常のブリッジを停止し、1台ずつ更新する。
 
 ## Mainの初回導入
 
@@ -32,7 +40,7 @@ STM32_Programmer_CLI -c port=SWD sn=$sn freq=1000 -w build/atlas-factory.bin 0x0
 
 | 領域 | 先頭 | 内容 |
 |---|---|---|
-| ブート | 0x08000000 | 32 KiB。G474_Orion_main の OFW1 を J13 の PC0/PC1、AF8、1 Mbps に対応させた構成 |
+| ブート | 0x08000000 | 32 KiB。J15 SPI2とJ13 UART（PC0/PC1、AF8、1 Mbps）を使用 |
 | A | 0x08008000 | 224 KiB、`build/slot0/app.bin` |
 | B | 0x08040000 | 224 KiB、`build/slot1/app.bin` |
 | 管理 | 0x08078000 | A、B、起動制御の順で各2 KiB |

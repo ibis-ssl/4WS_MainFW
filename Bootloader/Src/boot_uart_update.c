@@ -2,6 +2,7 @@
  * OFW1 framed UARTを受信し、CRC検証済みimageをinactive slotへ書いてpending起動へ切り替える。
  */
 #include "boot_uart_update.h"
+#include "boot_update.h"
 
 #include "boot_crc32c.h"
 #include "boot_flash.h"
@@ -15,16 +16,9 @@
 #define UART_HEADER_SIZE 12U
 #define UART_TRAILER_SIZE 4U
 #define UART_MAX_PAYLOAD 920U
-#define UPDATE_CHUNK_SIZE 896U
-
-enum { MSG_INFO=1, MSG_BEGIN, MSG_CHUNK, MSG_FINALIZE, MSG_REBOOT };
-enum { STATUS_OK=0, STATUS_FRAME, STATUS_RANGE, STATUS_SEQUENCE, STATUS_CRC, STATUS_FLASH, STATUS_STATE };
 
 static uint8_t frame[UART_HEADER_SIZE + UART_MAX_PAYLOAD + UART_TRAILER_SIZE];
 static uint8_t response[UART_HEADER_SIZE + 8U + UART_TRAILER_SIZE];
-static uint32_t image_size, image_crc, received, generation;
-static boot_slot_t target_slot;
-static bool begun;
 volatile uint32_t boot_uart_rx_count;
 volatile uint32_t boot_uart_last_byte;
 
@@ -96,56 +90,17 @@ static void send_result(uint8_t type,uint16_t sequence,uint8_t status,uint8_t sl
   uart_send(response,sizeof(response));
 }
 
-static bool vector_is_valid(uint32_t base,uint32_t size)
-{
-  const uint32_t stack=*(const uint32_t *)base,reset=*(const uint32_t *)(base+4U),handler=reset&~UINT32_C(1);
-  const bool stack_ok=((stack>=BOOT_SRAM1_BASE&&stack<=BOOT_SRAM1_END)||(stack>=BOOT_CCMRAM_BASE&&stack<=BOOT_CCMRAM_END))&&(stack&7U)==0U;
-  return stack_ok&&(reset&1U)!=0U&&handler>=base&&handler<base+size;
-}
-
-static void handle(uint8_t type,uint16_t sequence,const uint8_t * payload,uint16_t length)
-{
-  boot_image_metadata_t metadata;
-  const uint32_t base=boot_slot_base(target_slot);
-  if(type==MSG_INFO){
-    const bool a=boot_slot_is_valid(BOOT_SLOT_A,true,NULL),b=boot_slot_is_valid(BOOT_SLOT_B,true,NULL);
-    send_result(type,sequence,STATUS_OK,(uint8_t)target_slot,0U,(uint8_t)((a?1U:0U)|(b?2U:0U)),generation);return;
-  }
-  if(type==MSG_BEGIN){
-    if(length!=12U||payload[0]!=(uint8_t)target_slot){send_result(type,sequence,STATUS_RANGE,(uint8_t)target_slot,0U,0U,received);return;}
-    image_size=load_u32(&payload[4]);image_crc=load_u32(&payload[8]);received=0U;begun=false;
-    if(image_size<8U||image_size>BOOT_SLOT_A_SIZE){send_result(type,sequence,STATUS_RANGE,(uint8_t)target_slot,0U,0U,0U);return;}
-    if(!boot_flash_erase_page(boot_slot_metadata_base(target_slot))){send_result(type,sequence,STATUS_FLASH,(uint8_t)target_slot,0U,0U,0U);return;}
-    for(uint32_t offset=0U;offset<image_size;offset+=BOOT_FLASH_PAGE_SIZE)if(!boot_flash_erase_page(base+offset)){send_result(type,sequence,STATUS_FLASH,(uint8_t)target_slot,0U,0U,offset);return;}
-    begun=true;send_result(type,sequence,STATUS_OK,(uint8_t)target_slot,BOOT_IMAGE_STATE_RECEIVING,0U,0U);return;
-  }
-  if(type==MSG_CHUNK){
-    if(length<10U||!begun){send_result(type,sequence,STATUS_STATE,(uint8_t)target_slot,0U,0U,received);return;}
-    const uint32_t offset=load_u32(payload),chunk_crc=load_u32(&payload[4]);const uint16_t chunk_length=load_u16(&payload[8]);
-    if(offset!=received){send_result(type,sequence,STATUS_SEQUENCE,(uint8_t)target_slot,0U,0U,received);return;}
-    if(chunk_length==0U||chunk_length>UPDATE_CHUNK_SIZE||length!=10U+chunk_length||offset+chunk_length>image_size){send_result(type,sequence,STATUS_RANGE,(uint8_t)target_slot,0U,0U,received);return;}
-    if(boot_crc32c(&payload[10],chunk_length)!=chunk_crc){send_result(type,sequence,STATUS_CRC,(uint8_t)target_slot,0U,0U,received);return;}
-    if(!boot_flash_program(base+offset,&payload[10],chunk_length)){send_result(type,sequence,STATUS_FLASH,(uint8_t)target_slot,0U,0U,received);return;}
-    received+=chunk_length;send_result(type,sequence,STATUS_OK,(uint8_t)target_slot,BOOT_IMAGE_STATE_RECEIVING,0U,received);return;
-  }
-  if(type==MSG_FINALIZE){
-    if(!begun||received!=image_size){send_result(type,sequence,STATUS_SEQUENCE,(uint8_t)target_slot,0U,0U,received);return;}
-    if(image_size < 0x408U || memcmp((const void *)(base+0x400U),"ATLASJ13",8U) || !vector_is_valid(base,image_size)||boot_crc32c((const void *)base,image_size)!=image_crc){send_result(type,sequence,STATUS_CRC,(uint8_t)target_slot,0U,0U,received);return;}
-    metadata=(boot_image_metadata_t){BOOT_IMAGE_METADATA_MAGIC,BOOT_IMAGE_METADATA_FORMAT,sizeof(metadata),generation,BOOT_IMAGE_STATE_PENDING,(uint32_t)target_slot,base,image_size,image_crc,0U};
-    metadata.record_crc32c=boot_crc32c(&metadata,offsetof(boot_image_metadata_t,record_crc32c));
-    if(!boot_metadata_write(target_slot,&metadata)||!boot_control_write(target_slot,generation,0U)){send_result(type,sequence,STATUS_FLASH,(uint8_t)target_slot,0U,0U,received);return;}
-    send_result(type,sequence,STATUS_OK,(uint8_t)target_slot,BOOT_IMAGE_STATE_PENDING,0U,received);return;
-  }
-  if(type==MSG_REBOOT){send_result(type,sequence,STATUS_OK,(uint8_t)target_slot,BOOT_IMAGE_STATE_PENDING,0U,received);for(volatile uint32_t i=0U;i<100000U;i++){}NVIC_SystemReset();}
-  send_result(type,sequence,STATUS_FRAME,(uint8_t)target_slot,0U,0U,0U);
-}
-
 void boot_uart_update(boot_slot_t running_slot)
 {
-  target_slot=running_slot==BOOT_SLOT_A?BOOT_SLOT_B:BOOT_SLOT_A;
-  boot_image_metadata_t a={0},b={0};
-  const bool va=boot_slot_is_valid(BOOT_SLOT_A,true,&a),vb=boot_slot_is_valid(BOOT_SLOT_B,true,&b);
-  generation=(va?a.generation:0U);if(vb&&b.generation>=generation)generation=b.generation;generation++;
+  boot_update_init(running_slot);
   uart_init();
-  for(;;){uint8_t type;uint16_t sequence;const uint16_t length=receive_frame(&type,&sequence);if(length!=UINT16_MAX)handle(type,sequence,&frame[UART_HEADER_SIZE],length);}
+  for (;;) {
+    uint8_t type;
+    uint16_t sequence;
+    const uint16_t length=receive_frame(&type,&sequence);
+    if (length==UINT16_MAX) continue;
+    boot_result_t r=boot_update_handle(type,&frame[UART_HEADER_SIZE],length);
+    send_result(type,sequence,r.status,r.slot,r.state,r.flags,r.value);
+    if (type==MSG_REBOOT) NVIC_SystemReset();
+  }
 }

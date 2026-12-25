@@ -1,6 +1,6 @@
 # J15 SPI2の上位通信とJ13 UARTの保守
 
-Debug、Release、A/BともにMainの[J15](hardware.md#spiとcs)で[指令・帰還](../specs/common/atlas_spi.md)を扱う。A/B用FWは `Script/build_atlas.ps1` で生成する。J13 UARTからの走行指令は受け付けない。Mainの[保守要求](atlas_update.md)にはJ13、[Atlas Subの更新](atlas_update.md#cubie-a7zからatlas-subを更新する)にはJ15とCAN1を使う。
+Debug、Release、A/BともにMainの[J15](hardware.md#spiとcs)で[指令・帰還](../specs/common/atlas_spi.md)を扱う。A/B用FWは `Script/build_atlas.ps1` で生成する。J13 UARTからの走行指令は受け付けない。A/B版の[保守要求](atlas_update.md)にはJ15またはJ13、[Atlas Subの更新](atlas_update.md#cubie-a7zからatlas-subを更新する)にはJ15とCAN1を使う。
 
 [受信DMA](drivers.md#j15のspi2指令と帰還)から取得した指令をCS区間ごとに検査する。空読みでは受理番号も受信時刻も更新されない。帰還の周期番号は生成ごとに進む。
 
@@ -27,14 +27,14 @@ Mainで方位とマウスの世界座標変位が計算される。マウスはO
 
 C610のエンコーダー差分を4輪別に積算する。受信間隔が8 msを超えた場合や半回転以上の可能性がある場合は積算をつながず、世代を更新する。Radxaで操舵角と積算値から車輪速度・矛盾度が計算され、Vision観測後の移動量が位置に加算される。値の有効条件は[共通仕様](../specs/common/feedback_packet.md#atlasの移動計測)を参照する。
 
-入力元の優先順位は既存のRTT優先と250 msの鮮度判定を使う。RTTの失効後は新たなSBC指令から上位入力を選ぶ。[操舵初期化キャリブレーション](../specs/common/control_packet.md#atlasの操舵初期化キャリブレーション)はSBC入力の立ち上がりを監視し、RTTの初期化キャリブレーションと同じ開始条件を使う。継続と中止は[停止判定](../specs/common/safety_stop.md#atlasの操舵初期化キャリブレーション)に従う。SW7=0～2の[極座標手動操作](atlas_bringup.md#j13で極座標手動操作)は専用フラグ付きMode 3または[Mode 5 A1](../specs/common/control_modes.md#four_wheel_steering_target_mode-5)を使う。各輪速度形式は通信確認専用。通常AI指令からの走行は未実装。[J13更新](atlas_update.md)・[実装・検証計画](implementation_plan.md)
+入力元の優先順位は既存のRTT優先と250 msの鮮度判定を使う。RTTの失効後は新たなSBC指令から上位入力を選ぶ。[操舵初期化キャリブレーション](../specs/common/control_packet.md#atlasの操舵初期化キャリブレーション)はSBC入力の立ち上がりを監視し、RTTの初期化キャリブレーションと同じ開始条件を使う。継続と中止は[停止判定](../specs/common/safety_stop.md#atlasの操舵初期化キャリブレーション)に従う。SW7=0～2の[極座標手動操作](atlas_bringup.md#j13で極座標手動操作)は専用フラグ付きMode 3または[Mode 5 A1](../specs/common/control_modes.md#four_wheel_steering_target_mode-5)を使う。各輪速度形式は通信確認専用。通常AI指令からの走行は未実装。[FW更新](atlas_update.md)・[実装・検証計画](implementation_plan.md)
 
 ## 通信断と自動再起動
 
 通常の72バイトフレームで同期とチェックサムが正しければRXが更新される。FWVR・FWUPは除外する。上位入力の形式と連番の検査に合格した場合にOKが更新され、受理番号が変わった場合にCHGが更新される。初期番号は0。初回の番号が0なら変化実績は付かない。UART4の `0` で確認できる。
 
 - 未受信はNONE。RXが500 ms以上前ならLOST、受信が続いても受理がないか500 ms以上前ならREJECT、受理が続いても番号変化がないか500 ms以上前ならFIXEDになる。その他はOK。
-- 起動後に受理番号が変化した実績があり、SW7が2以外でLOSTが連続6000 ms続くとMainが再起動される。正常フレームが戻るか、J13の保守要求が受理されると切断継続時間はリセットされる。上位入力の250 msと手動走行の100 msの期限は変わらない。
+- 起動後に受理番号が変化した実績があり、SW7が2以外でLOSTが連続6000 ms続くとMainが再起動される。正常フレームが戻るか、J15またはJ13の保守要求が受理されると切断継続時間はリセットされる。上位入力の250 msと手動走行の100 msの期限は変わらない。
 - 周辺起動未完了、Fault保持中、ステア・電源FW更新ロック中、RTT上位指令やボタン代行中、モーター操作中、物理キーが離されていない場合、キッカー待機・ドリブラー動作中は再起動を抑止し、継続時間をリセットする。抑止解除後も断が続く場合はそこから6000 msを計る。
 - 上位通信断による自動再起動の対象はMainだけ。Vision無効でも正常フレームが届いていれば再起動されない。電源の過電流などのFaultに自動解除や再試行はない。
 - 再起動直前にリセット要因をクリアしてTAMPのBKP2Rに通信断の印が記録される。Mainの起動時に一度だけ読み出され、ソフトリセットかつ電圧低下・ウォッチドッグ・低電力・オプションバイトのリセット要因がない場合に限り、[周辺基板へのリセット要求が省略される](atlas_bringup.md#起動時の周辺基板リセット)。BKP0RとBKP1RはA/Bブート用に予約されている。
