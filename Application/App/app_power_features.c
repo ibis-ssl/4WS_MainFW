@@ -20,7 +20,7 @@ static bool fault_reset_neutral;
 static bool armed_remote, dribbler_remote;
 static const char *block;
 static app_mouse_status_t mouse;
-static struct { bool seen; uint32_t at; float rps; } dribbler;
+static struct { bool seen; uint32_t at; float speed_raw; } dribbler;
 static struct { bool seen, detected; uint32_t at; } ball;
 
 void app_power_features_start(uint32_t now)
@@ -70,7 +70,7 @@ bool app_power_features_accept(board_can_bus_t bus, const board_can_frame_t *fra
             }
         }
     } else if (id == 0x204U) {
-        dribbler.seen = true; dribbler.at = frame->received_ms; dribbler.rps = value.value[0];
+        dribbler.seen = true; dribbler.at = frame->received_ms; dribbler.speed_raw = value.value[0];
     } else {
         ball.seen = true;
         ball.detected = value.integer[0] == 1;
@@ -89,9 +89,9 @@ bool app_power_features_mouse(uint32_t now, app_mouse_status_t *out)
     return mouse.seen && now - mouse.received_ms < TELEMETRY_MS;
 }
 
-bool app_power_features_dribbler(uint32_t now, float *rps)
+bool app_power_features_dribbler(uint32_t now, float *speed_raw)
 {
-    *rps = dribbler.rps;
+    *speed_raw = dribbler.speed_raw;
     return dribbler.seen && now - dribbler.at < TELEMETRY_MS;
 }
 
@@ -153,11 +153,11 @@ void app_power_features_process(uint32_t now, bool update_locked, uint8_t select
         armed = false;
         power_board_test_stop();
     }
-    float rps;
+    float speed_raw;
     if (dribbler.seen && !dribbler_zero_sent) { dribbler_zero_sent = send_dribbler(0.0f); }
     bool drive = !interlock && dribbler_zero_sent && selected == DRIBBLER_MODE && neutral && pressed == USER_SWITCH_CENTER &&
                  (!dribbler_active || dribbler_remote == remote_button) &&
-                 app_power_features_dribbler(now, &rps);
+                 app_power_features_dribbler(now, &speed_raw);
     if (!drive && dribbler_active) {
         if (pressed == USER_SWITCH_CENTER) { neutral = false; }
         board_can_cancel_immediate_id(BOARD_CAN_1, 0x104U);
@@ -171,7 +171,7 @@ void app_power_features_process(uint32_t now, bool update_locked, uint8_t select
     else if (!power_board_supply_on()) { block = "SUPPLY OFF"; }
     else if (pressed == USER_SWITCH_INVALID) { block = "BTN INVALID"; }
     else if (!neutral) { block = "RELEASE BTN"; }
-    else if (selected == DRIBBLER_MODE && !app_power_features_dribbler(now, &rps)) { block = "DRIB NO RX"; }
+    else if (selected == DRIBBLER_MODE && !app_power_features_dribbler(now, &speed_raw)) { block = "DRIB NO RX"; }
     else if (kicker_mode && !kicker_ready) { block = "POWER NOT READY"; }
     else if (armed && power.capacitor_voltage < 90.0f) { block = "CHARGING"; }
     else if (armed && selected == KICKER_AUTO && !(ball.detected && now - ball.at < TELEMETRY_MS)) { block = "WAIT BALL"; }

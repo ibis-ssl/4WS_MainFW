@@ -1,6 +1,5 @@
 /* J15の保守転送とCAN1のAtlas Sub（ノード4）の間で要求を1件ずつ中継する。 */
 #include "App/app_sub_update.h"
-#ifdef ATLAS_SPI
 #include "App/app_board_reset.h"
 #include "App/app_motor_debug.h"
 #include "App/app_power_features.h"
@@ -119,4 +118,3 @@ void app_sub_update_process(uint32_t now)
     if (id == QUERY) waiting = ID_REPLY;
     else if (id == CONTROL) waiting = ACK;
 }
-#endif

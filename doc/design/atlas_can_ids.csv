@@ -14,6 +14,9 @@ confirmed_id,0x510,0x510,axis_pair,steering-to-main,spi_initial_calibration,low,
 confirmed_id,0x512,0x512,axis_pair,steering-to-main,spi_initial_calibration,low,approximately_5Hz,true,false,first_axis=2; 0x513 unused; DLC8; initial SPI angles; other config flags; states; Main motor debug receives
 confirmed_device,0x200,0x200,per_bus,main-to-c610,c610_group_current,high,TBD,true,false,DLC8 big endian signed mA slots 1 through 4; send on each bus; unused slots zero
 confirmed_device,0x201,0x202,board_0_bus,c610-to-main,c610_feedback,high,1kHz_default,true,false,DLC8 big endian; C610 IDs 1 and 2 on board ID 0 side
+confirmed_device,0x204,0x204,board_0_bus,sub-to-main,esc_speed_raw,high,1.5ms,true,false,DLC8 float32 LE signed ESC field; zero on ESC timeout
+confirmed_device,0x214,0x214,board_0_bus,sub-to-main,sub_voltage,high,1.5ms,true,false,DLC8 float32 LE V
+confirmed_device,0x240,0x240,board_0_bus,sub-to-main,ball_detection,high,1.5ms,true,false,DLC8 byte 0 detection; byte 1 position
 confirmed_device,0x203,0x204,board_1_bus,c610-to-main,c610_feedback,high,1kHz_default,true,false,DLC8 big endian; C610 IDs 3 and 4 on board ID 1 side
 existing_reserved,0x480,0x4FF,robot,update,orion_update_data,update,event,false,false,do not allocate independent steering update IDs here
 existing_reserved,0x500,0x503,robot,steering-to-main,orion_motor_parameters,legacy,TBD,false,false,existing Orion parameter feedback; not available for Atlas calibration

@@ -22,6 +22,7 @@ typedef enum {
     BALL1,
     BALL2,
     OPTICAL,
+    SUB_VOLT,
     RX_COUNT
 } oled_rx_id_t;
 typedef struct {

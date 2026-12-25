@@ -1,5 +1,4 @@
 # J13更新用のブート、スロット別アプリと初回導入BINを生成する。
-param([switch]$Spi)
 $ErrorActionPreference = 'Stop'
 Set-Location (Join-Path $PSScriptRoot '..')
 New-Item -ItemType Directory -Force build | Out-Null
@@ -14,7 +13,7 @@ Invoke-AtlasBuild arm-none-eabi-objcopy -O binary build/atlas-boot.elf build/atl
 $buildId = [DateTimeOffset]::UtcNow.ToUnixTimeSeconds()
 foreach ($slot in 0,1) {
     $d = "build/slot$slot"
-    Invoke-AtlasBuild cmake --preset Release -B $d "-DATLAS_SLOT=$slot" "-DATLAS_SPI=$($Spi.IsPresent)" "-DATLAS_BUILD_ID=$buildId"
+    Invoke-AtlasBuild cmake --preset Release -B $d "-DATLAS_SLOT=$slot" "-DATLAS_BUILD_ID=$buildId"
     Invoke-AtlasBuild cmake --build $d -j 8
     Invoke-AtlasBuild arm-none-eabi-objcopy -O binary "$d/4WS_MainFW.elf" "$d/app.bin"
 }

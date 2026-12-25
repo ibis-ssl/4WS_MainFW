@@ -25,6 +25,7 @@
 #include "App/app_cm4_uart.h"
 #include "App/app_diagnostics.h"
 #include "Board/board_cm4_uart.h"
+#include "Board/board_spi_probe.h"
 #include "App/app_yaw.h"
 #include "Protocol/cm4_uart_packet.h"
 #include "App/app_oled_pages.h"
@@ -179,15 +180,27 @@ HAL_StatusTypeDef HAL_UART_Receive_DMA(UART_HandleTypeDef *h, uint8_t *data, uin
     h->hdmarx->remaining = length;
     return HAL_OK;
 }
+static uint8_t spi_command[SPI_COMMAND], spi_batch[SPI_BATCH];
+static bool spi_pending;
+
+bool board_spi_read(uint8_t *data)
+{
+    if (!spi_pending) return false;
+    memcpy(data, spi_command, SPI_COMMAND);
+    spi_pending = false;
+    return true;
+}
+bool board_spi_sub_read(uint8_t *data) { (void)data; return false; }
+void board_spi_sub_reply(const uint8_t *data) { (void)data; assert(false); }
+void board_spi_publish(const uint8_t *data)
+{
+    memcpy(spi_batch, data, SPI_BATCH);
+    cm4_tx = spi_batch + CM4_UART_MOTION_SIZE;
+    assert(data[0]==0xab && data[1]==0xef && data[3]==1 && data[4]==cm4_tx[4] && data[5]==cm4_tx[3]);
+    cm4_tx_count++;
+}
 HAL_StatusTypeDef HAL_UART_Transmit_DMA(UART_HandleTypeDef *h, uint8_t *data, uint16_t length)
 {
-    if (h == &hlpuart1) {
-        assert(length == CM4_UART_MOTION_SIZE + CM4_UART_FEEDBACK_SIZE + CM4_UART_STATUS_SIZE + CM4_UART_DIAG_SIZE + CM4_UART_RANGE_SIZE && h->hdmatx->Init.Mode == DMA_NORMAL);
-        cm4_tx = data + CM4_UART_MOTION_SIZE;
-        assert(data[0]==0xab && data[1]==0xef && data[3]==1 && data[4]==cm4_tx[4] && data[5]==cm4_tx[3]);
-        cm4_tx_count++;
-        return HAL_OK;
-    }
     assert(h == &huart4); uart_tx=data; uart_tx_length=length; if (!fail_uart_tx) { uart_transfers++; } return fail_uart_tx ? HAL_ERROR : HAL_OK;
 }
 HAL_StatusTypeDef HAL_UART_Abort(UART_HandleTypeDef *h) { assert(h == &hlpuart1); h->ErrorCode=0; return HAL_OK; }
@@ -1274,7 +1287,7 @@ static void test_oled_groups(void)
         {"3.1 C610 RX","3.2 C610 CTRL","3.3 C610 TIME"},
         {"4.1 STEER RX","4.2 STEER REF","4.3 STEER CAL","4.4 LIMIT MRAD"},
         {"5.1 POWER RX","5.2 POWER FLAGS","5.3 BUS VOLTAGE"},
-        {"6.1 BALL / DRIB","6.2 MOUSE"},
+        {"6.1 ATLAS SUB","6.2 MOUSE"},
         {"7.1 UPPER LINK","7.2 COMMAND","7.3 VISION"},
         {"8.1 SYSTEM","8.2 IMU","8.3 INPUTS"},
         {"9.1 FW INFO","9.2 RPC / UPDATE","9.3 ORION RX"}
@@ -1293,6 +1306,31 @@ static void test_oled_groups(void)
                 motor_ticks(710,0,true,3);
                 motor_ticks(190,4095,true,3);
                 assert_oled_row(1,"CAN1 ID 202 DLC 8");
+            }
+            if (g==5 && p==0) {
+                board_can_frame_t f = {.length=8};
+                for (int i=0;i<10;++i) {
+                    f.received_ms=mock_tick;
+                    f.id=0x214;
+                    memcpy(f.data,&(float){24.75f},4);
+                    app_oled_pages_observe(BOARD_CAN_1,&f);
+                    f.id=0x204;
+                    memcpy(f.data,&(float){-123},4);
+                    app_oled_pages_observe(BOARD_CAN_1,&f);
+                    f.id=0x240;
+                    f.data[0]=1; f.data[1]=5;
+                    app_oled_pages_observe(BOARD_CAN_1,&f);
+                    motor_ticks(60,4095,true,3);
+                    if (i==3) assert_oled_row(1,"ESC RAW -123.00");
+                    if (i==6) assert_oled_row(2,"214 SUB 24.75 V");
+                }
+                assert_oled_row(4,"C1 DET 1 POS 5");
+                motor_ticks(400,4095,true,3);
+                assert_oled_row(2,"214 SUB STALE");
+            }
+            if (g==6 && p==0) {
+                motor_ticks(180,4095,true,3);
+                assert_oled_row(1,"SPI --");
             }
             if (g==4 && p==2) {
                 board_can_frame_t f = {.id=0x290,.length=6,.received_ms=mock_tick,.data={0,128,0,0,160,91}};
@@ -1714,14 +1752,11 @@ static void test_idle_angle(void)
     mock_slow_steer_can2_silent=true;
     motor_ticks(3010,4095,true,3);
     mock_angle[2]=300;
-    HAL_UART_TxCpltCallback(&hlpuart1);
     motor_ticks(10,4095,true,3);
     assert(cm4_tx[104]==0x81 && cm4_tx[105]==0x38);
     assert(!app_motor_debug_snapshot(mock_tick).can_drive);
     mock_slow_steer_can2_silent=false;
-    HAL_UART_TxCpltCallback(&hlpuart1);
     motor_ticks(10,4095,true,2);
-    HAL_UART_TxCpltCallback(&hlpuart1);
     motor_ticks(10,4095,true,2);
     assert(cm4_tx[104]==0xff && cm4_tx[105]==0xff);
 }
@@ -1738,7 +1773,6 @@ static void test_rtt_manual_slow_feedback(void)
         motor_ticks(35, 4095, true, 3);
         assert(strcmp(app_motor_manual_status(), "ACTIVE") == 0);
     }
-    HAL_UART_TxCpltCallback(&hlpuart1);
     motor_ticks(10,4095,true,3);
     assert(!app_motor_debug_snapshot(mock_tick).axes[2].cal_fresh);
     assert(cm4_tx[185]==0xee && cm4_tx[188]==cm4_tx[4] && cm4_tx[189]==cm4_tx[3]);
@@ -1748,7 +1782,6 @@ static void test_rtt_manual_slow_feedback(void)
     assert((cm4_tx[170] + 256*cm4_tx[171]) >= 2500);
     assert(cm4_tx[104]==0x7f && cm4_tx[105]==0xff && cm4_tx[106]==0x7f && cm4_tx[107]==0xff);
     mock_steer_can2_invalid = true;
-    HAL_UART_TxCpltCallback(&hlpuart1);
     motor_ticks(10, 4095, true, 3);
     assert(cm4_tx[104]==0xff && cm4_tx[105]==0xff);
     assert(strcmp(app_motor_manual_reason(), "FEEDBACK") == 0);
@@ -1835,7 +1868,6 @@ static void test_corner(unsigned agility, bool turning)
         assert(app_upper_input_accept(UPPER_CM4,data,64,mock_tick));
         motor_ticks(20,4095,true,3);
     }
-    HAL_UART_TxCpltCallback(&hlpuart1);
     motor_ticks(10,4095,true,3);
     assert(app_motor_j13_state()==J13_ACTIVE && cm4_tx[104]==127 && cm4_tx[105]==255);
     assert(cm4_tx[137]==0xed && cm4_tx[170]+256*cm4_tx[171]>=3000);
@@ -2296,6 +2328,13 @@ static void test_power_firmware(void)
 
 static void cm4_inject(const uint8_t *bytes, size_t size)
 {
+    assert(size == SPI_COMMAND);
+    memcpy(spi_command, bytes, size);
+    spi_pending = true;
+}
+
+static void uart_inject(const uint8_t *bytes, size_t size)
+{
     DMA_HandleTypeDef *dma = hlpuart1.hdmarx;
     for (size_t i = 0; i < size; ++i) {
         cm4_rx[cm4_rx_length - dma->remaining] = bytes[i];
@@ -2360,7 +2399,7 @@ static void test_link_diagnostics(void)
     app_cm4_uart_receive(27003);
     fail_cm4_dma=false;
     app_cm4_uart_receive(27004);
-    cm4_inject((const uint8_t[513]){0},513);
+    uart_inject((const uint8_t[513]){0},513);
     app_cm4_uart_receive(27005);
     board_cm4_errors_t e=board_cm4_errors();
     assert(e.pe==1 && e.ne==1 && e.fe==1 && e.ore==1 && e.dma==1);
@@ -2662,7 +2701,7 @@ static void test_alarm(void)
     motor_ticks(164,4095,true,3);
     assert_tone(0);
 
-    /* J13の有効なVisionとG3だけの未校正。指令更新でも音列は継続する。 */
+    /* J15の有効なVisionとG3だけの未校正。指令更新でも音列は継続する。 */
     mock_g3_uncalibrated = true;
     motor_ticks(10,4095,true,3);
     assert_tone(0);
@@ -2811,7 +2850,7 @@ static void test_led(void)
     motor_ticks(1000, 4095, false, 3);
     assert(!mock_led[BOARD_GPIO_LED_0]);
     for (unsigned i = 0; i < 1000; ++i) {
-        if (i % 100 == 0) { cm4_inject((const uint8_t[]){7}, 1); }
+        if (i % 100 == 0) { command[23]=0; cm4_checksum(command); cm4_inject(command, sizeof(command)); }
         motor_ticks(1, 4095, false, 3);
         assert(mock_led[BOARD_GPIO_LED_0] == (i % 200 < 100));
         assert(mock_led[BOARD_GPIO_LED_2] == (i % 200 < 100));
@@ -2832,12 +2871,12 @@ static void test_cm4_uart(void)
     uint8_t command[CM4_UART_COMMAND_SIZE] = {[0] = 0xfe, [1] = 42, [22] = 8, [23] = 3,
         [24] = 0x7f, [25] = 0xff, [26] = 0x7f, [27] = 0xff, [29] = 0xfe};
     cm4_checksum(command);
-    cm4_inject((const uint8_t[]){0, 7, 0xfe, 3}, 4);
-    cm4_inject(command, 19);
+    /* J13で完全な指令を受けても上位入力にはならない。 */
+    uart_inject(command, sizeof(command));
     mock_tick = 2;
     app_process();
     assert(app_upper_input_read(mock_tick).source == UPPER_NONE);
-    cm4_inject(command + 19, sizeof(command) - 19);
+    cm4_inject(command, sizeof(command));
     mock_tick = 8;
     app_process();
     upper_input_t input = app_upper_input_read(mock_tick);
@@ -2872,7 +2911,7 @@ static void test_cm4_uart(void)
     }
     assert(status[2] == crc);
 
-    /* RTTが選択されても帰還にはJ13上の最後の有効指令のカウンタを反射する。 */
+    /* RTTが選択されても帰還にはJ15上の最後の有効指令のカウンタを反射する。 */
     assert(app_upper_input_accept(UPPER_RTT, command, CM4_UART_COMMAND_BODY_SIZE, 9));
     command[1] = 43;
     cm4_checksum(command);
@@ -2880,10 +2919,9 @@ static void test_cm4_uart(void)
     app_cm4_uart_receive(10);
     assert(app_upper_input_read(10).source == UPPER_RTT);
     app_cm4_uart_feedback(16, false);
-    assert(cm4_tx_count == 1 && cm4_tx[3] == 42);
-    HAL_UART_TxCpltCallback(&hlpuart1);
+    assert(cm4_tx_count == 2 && cm4_tx[3] == 43);
     app_cm4_uart_feedback(24, true);
-    assert(cm4_tx_count == 1);
+    assert(cm4_tx_count == 2);
     imu_status_t imu = {.valid = true, .gyro_z_calibrated = true, .sampled_ms = 32,
                         .gyro_z_corrected_dps = 500.0f};
     app_yaw_sample(&imu, 32);
@@ -2901,21 +2939,23 @@ static void test_cm4_uart(void)
     assert((prefix[6]&32) && prefix[8]==32 && prefix[34]+prefix[35]*256==8727);
     memcpy(&position, cm4_tx + 13, sizeof(position));
     assert(fabsf(position - 1.0f) < 0.0001f);
-    assert(cm4_tx_count == 2 && cm4_tx[3] == 43 && cm4_tx[4] == 2);
-    HAL_UART_TxCpltCallback(&hlpuart1);
+    assert(cm4_tx_count == 3 && cm4_tx[3] == 43 && cm4_tx[4] == 3);
 
     command[1] = 44;
     cm4_inject(command, sizeof(command)); /* チェックサムを更新していない。 */
     app_cm4_uart_receive(40);
     assert(app_upper_input_read(40).cm4.age_ms == 30);
 
-    /* DMAリング末尾をまたいでも、有効フレームを取り出す。 */
+    /* J13のDMAリング末尾をまたぐ指令は無視し、SPIから受け付ける。 */
     const uint8_t padding[512] = {0};
     uint32_t length_to_wrap = hlpuart1.hdmarx->remaining;
-    cm4_inject(padding, length_to_wrap - 8U);
+    uart_inject(padding, length_to_wrap - 8U);
     app_cm4_uart_receive(41);
     app_cm4_uart_receive(41);
     cm4_checksum(command);
+    uart_inject(command, sizeof(command));
+    app_cm4_uart_receive(41);
+    assert(app_upper_input_read(41).cm4.age_ms == 31);
     cm4_inject(command, sizeof(command));
     app_cm4_uart_receive(42);
     assert(app_upper_input_read(42).cm4.age_ms == 0);
@@ -2924,10 +2964,10 @@ static void test_cm4_uart(void)
     command[1] = 45;
     cm4_checksum(command);
 
-    cm4_inject((const uint8_t[513]){0}, 513);
+    uart_inject((const uint8_t[513]){0}, 513);
     app_cm4_uart_receive(48);
     cm4_checksum(command);
-    cm4_inject(command, 22);
+    uart_inject(command, 22);
     app_cm4_uart_receive(49);
     HAL_UART_ErrorCallback(&hlpuart1);
     app_cm4_uart_receive(50);
@@ -2936,7 +2976,7 @@ static void test_cm4_uart(void)
     app_cm4_uart_receive(300);
     assert(app_upper_input_read(300).source == UPPER_CM4);
     app_cm4_uart_feedback(300, false);
-    assert(cm4_tx_count == 3 && cm4_tx[3] == 45 && cm4_tx[4] == 3);
+    assert(cm4_tx_count == 4 && cm4_tx[3] == 45 && cm4_tx[4] == 4);
     assert(app_upper_input_read(550).source == UPPER_NONE);
 }
 
@@ -3047,7 +3087,6 @@ static int plant_loop(int argc, char **argv)
         } else if (!armed || (*next!='\n' && *next!='\r')) { return 2; }
         can_sent_count[0] = can_sent_count[1] = 0;
         unsigned tx_before = cm4_tx_count;
-        HAL_UART_TxCpltCallback(&hlpuart1);
         motor_ticks(armed ? 2 : 20,4095,true,3);
         if (armed && app_motor_j13_state()!=J13_ACTIVE) {
             fprintf(stderr,"J13 state=%d reason=%s\n",app_motor_j13_state(),app_motor_manual_reason());
@@ -3104,7 +3143,7 @@ int main(int argc, char **argv)
     if (argc>1 && strcmp(argv[1],"hot-drive")==0) { test_hot_drive_stop(); puts("PASS: heat stops running wheels"); return 0; }
     if (argc>1 && strcmp(argv[1],"heat")==0) { test_motor_heat(); puts("PASS: motor heat latch"); return 0; }
     if (argc>1 && strcmp(argv[1],"diagnostics")==0) { test_diagnostics(); puts("PASS: control diagnostics"); return 0; }
-    if (argc>1 && strcmp(argv[1],"cm4-uart")==0) { test_yaw(); test_cm4_uart(); puts("PASS: Orion-compatible J13 UART and feedback"); return 0; }
+    if (argc>1 && strcmp(argv[1],"cm4-uart")==0) { test_yaw(); test_cm4_uart(); puts("PASS: J15 SPI commands and feedback, J13 maintenance isolation"); return 0; }
     if (argc>1 && strcmp(argv[1],"rtt-buttons")==0) { test_rtt_buttons(); puts("PASS: RTT button mode, release, lease and physical takeover"); return 0; }
     if (argc>1 && strcmp(argv[1],"gyro-hold")==0) { test_gyro_hold(); puts("PASS: IMU heading hold, wheel slip and gyro loss"); return 0; }
     if (argc>1 && strcmp(argv[1],"rtt-manual")==0) { test_rtt_manual(); puts("PASS: RTT manual drive, steering, lease and mode interlocks"); return 0; }

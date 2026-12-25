@@ -53,8 +53,8 @@ void app_led_process(uint32_t now)
     app_board_reset_status_t boot = app_board_reset_status();
     bool fault = stalled || boot == BOARD_RESET_FAILED || motor.state == MOTOR_DEBUG_FAULT ||
                  power_board_supply_fault();
-    upper_link_t j13 = app_upper_input_read(now).cm4;
-    show(BOARD_GPIO_LED_0, j13.age_ms < UPPER_SOURCE_TIMEOUT_MS ? NORMAL :
+    upper_link_t spi = app_upper_input_read(now).cm4;
+    show(BOARD_GPIO_LED_0, spi.age_ms < UPPER_SOURCE_TIMEOUT_MS ? NORMAL :
          app_cm4_uart_recent_rx(now) ? ERROR_BLINK : DARK);
     show(BOARD_GPIO_LED_1, updating ? DARK : motor_link(BOARD_CAN_1, motor.axes));
     show(BOARD_GPIO_LED_2, updating ? DARK : motor_link(BOARD_CAN_2, motor.axes + 2));

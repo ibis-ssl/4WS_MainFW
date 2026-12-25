@@ -26,6 +26,6 @@ void app_power_features_process(uint32_t now, bool update_locked, uint8_t select
 void app_power_features_publish_fault(void);
 bool app_power_features_bench_idle(void);
 bool app_power_features_mouse(uint32_t now, app_mouse_status_t *out);
-bool app_power_features_dribbler(uint32_t now, float *rps);
+bool app_power_features_dribbler(uint32_t now, float *speed_raw);
 app_power_test_status_t app_power_features_status(uint32_t now);
 #endif

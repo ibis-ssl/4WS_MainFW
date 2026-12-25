@@ -1,4 +1,4 @@
-/* J13またはJ15の受信指令を上位入力へ渡し、取得済みの基板状態を共通feedbackへ格納する。 */
+/* J15の受信指令を上位入力へ渡し、取得済みの基板状態を共通feedbackへ格納する。 */
 #include "App/app_cm4_uart.h"
 #ifdef ATLAS_SLOT
 #include "App/app_atlas_update.h"
@@ -88,7 +88,6 @@ void app_cm4_uart_receive(uint32_t now)
     uint8_t bytes[256];
     bool discontinuity;
     size_t count = board_cm4_uart_read(bytes, sizeof(bytes), &discontinuity);
-#ifdef ATLAS_SPI
     if (app_sub_update_locked()) { rx.used = 0; return; }
     /* J13は保守専用。SPIはCSごとに独立して検査し、別転送の断片を連結しない。 */
     for (size_t i = 0; i < count; ++i) {
@@ -111,19 +110,6 @@ void app_cm4_uart_receive(uint32_t now)
     }
     rx.checksum_errors += spi_rx.checksum_errors;
     spi_rx.checksum_errors = 0;
-#else
-    if (count != 0U) { received = true; last_rx = now; }
-    if (discontinuity) { rx.used = 0; }
-    for (size_t i = 0; i < count; ++i) {
-        if (cm4_uart_rx_byte(&rx, bytes[i])) {
-            accept_command(rx.data, now);
-        }
-#ifdef ATLAS_SLOT
-        /* 保守中の照会も切断継続を解除する。走行用の受信時刻は更新しない。 */
-        if (rx.maintenance && app_atlas_request(rx.data, now)) link.lost = false;
-#endif
-    }
-#endif
 }
 
 static void diag_word(uint8_t *dst, int32_t value)
@@ -249,11 +235,7 @@ void app_cm4_uart_feedback(uint32_t now, bool maintenance)
     }
     memcpy(batch+36, &diff, 4);
     cm4_uart_finish_motion(batch, next_sequence, check_counter);
-#ifdef ATLAS_SPI
     _Static_assert(sizeof(batch) == SPI_BATCH, "SPI feedback");
     board_spi_publish(batch);
     tx_sequence = next_sequence;
-#else
-    if (board_cm4_uart_write(batch, sizeof(batch))) { tx_sequence = next_sequence; }
-#endif
 }

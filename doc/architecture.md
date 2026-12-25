@@ -72,7 +72,7 @@ UARTの整形関数名は`p()`とし、main側で常時10 Hz実行する。`p()`
 
 Appの `app_led` では受信済みの状態とTIM6の周期番号を参照し、メインループから[LEDの状態表示](drivers.md#ledの状態表示)を更新する。SW・DIPの回路上の極性は[ハードウェア](hardware.md#スイッチの対応とio設定)を参照する。
 
-CAN、UART4、ブザー、U_BTNの基礎ドライバは起動処理へ接続済み。GPIOのLED APIはAppの起動表示から操作する。ADC1の取得対象はU_BTNだけに変更した。J13の上位UARTはLPUART1・DMA1 Channel3/4を使い、既存のUART4・DMA1 Channel2とのHALコールバックをハンドルで振り分ける。SPI2スレーブに対してCM4_CSが出力である点は将来のSPI実装時に照合する。
+CAN、UART4、ブザー、U_BTNの基礎ドライバは起動処理へ接続済み。GPIOのLED APIはAppの起動表示から操作する。ADC1の取得対象はU_BTNだけに変更した。J13の保守UARTはLPUART1・DMA1 Channel3/4を使い、既存のUART4・DMA1 Channel2とのHALコールバックをハンドルで振り分ける。J15のSPI2はスレーブで、DMA1 Channel5/6とPC6（CS入力）の立ち上がり割り込みを使う。
 
 ## ビルドと生成コード
 

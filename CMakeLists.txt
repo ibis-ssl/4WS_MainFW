@@ -127,10 +127,6 @@ add_custom_command(TARGET ${CMAKE_PROJECT_NAME} POST_BUILD
 )
 
 # 直接書込み構成と分けて、J13更新用のスロット別アプリを生成する。
-option(ATLAS_SPI "Use J15 SPI2 for Atlas control and feedback" OFF)
-if(ATLAS_SPI)
-    target_compile_definitions(${CMAKE_PROJECT_NAME} PRIVATE ATLAS_SPI=1)
-endif()
 if(DEFINED ATLAS_SLOT)
     if(ATLAS_SLOT STREQUAL "0")
         set(slot_base 0x08008000)

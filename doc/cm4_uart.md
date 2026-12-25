@@ -1,23 +1,27 @@
-# 上位通信の選択
+# J15 SPI2の上位通信とJ13 UARTの保守
 
-Cubie A7Zには `Script/build_atlas.ps1 -Spi` で作成したA/B用FWを使う。CMakeでは `ATLAS_SPI=ON` に相当する。Mainの[J15](hardware.md#spiとcs)で[指令・帰還](../specs/common/atlas_spi.md)を扱う。MainのJ13は[保守要求](atlas_update.md)専用で、[Atlas Subの更新](atlas_update.md#cubie-a7zからatlas-subを更新する)にはJ15を使う。Main自身の更新にはJ13を使う。スイッチを省略したビルドではJ13で指令・帰還と保守要求を扱い、J15は疎通試験に使う。
+Debug、Release、A/BともにMainの[J15](hardware.md#spiとcs)で[指令・帰還](../specs/common/atlas_spi.md)を扱う。A/B用FWは `Script/build_atlas.ps1` で生成する。J13 UARTからの走行指令は受け付けない。Mainの[保守要求](atlas_update.md)にはJ13、[Atlas Subの更新](atlas_update.md#cubie-a7zからatlas-subを更新する)にはJ15とCAN1を使う。
 
-SPI版では[受信DMA](drivers.md#j15のspi2指令と帰還)から取得した指令をCS区間ごとに検査する。空読みでは受理番号も受信時刻も更新されない。帰還の周期番号は生成ごとに進む。以下の上位入力、通信断判定と帰還の内容は両構成で共通とする。
+[受信DMA](drivers.md#j15のspi2指令と帰還)から取得した指令をCS区間ごとに検査する。空読みでは受理番号も受信時刻も更新されない。帰還の周期番号は生成ごとに進む。
 
-## J13の上位UART通信
+## J15の指令と帰還
 
 帰還のbyte 24～27には[ステア基板から求めたバッテリー電圧](power_bringup.md#バッテリー電圧の参照)がV単位で格納される。両基板とも無効ならNaNになる。
+
+| 方向 | フレーム | 実装 |
+|---|---|---|
+| SBC → Main | [Orion互換72 byte指令](../specs/common/control_packet.md#cm4main-パケット72-バイト) | `0xFE`で同期し、byte 0～70の加算チェックサムを検証。64 byte本体を既存の`UPPER_CM4`入力へ渡す。種別3・5は既存の上位入力判定に従う。`FWVR`／`FWUP`は走行入力から除外。A/B構成で[Atlas保守要求](atlas_update.md)だけ別処理 |
+| Main → SBC | [移動計測](../specs/common/feedback_packet.md#atlasの移動計測)＋[共通128 byteフィードバック](../specs/common/feedback_packet.md)＋[駆動状態通知](../specs/common/drive_status.md) | `AB EB`（4WS）、CRC-8/ATM、最後に受理した上位指令の`check_counter`、TX登録数を格納。[制御診断](../specs/common/drive_status.md#atlasの制御診断)と[操舵範囲](../specs/common/drive_status.md#atlasの操舵範囲)を加えた248 byteの帰還を8 msごとに生成する。未送信分は最新1件で上書きされる。周辺基板のFW更新中は生成されない。 |
+
+## J13の保守UART通信
 
 Main側はLPUART1の **PC0 RX／PC1 TX、1,000,000 baud、8N1、フロー制御なし**。接続先SBCの機種・ポートは固定しない。実機結合時は両端の信号レベル、TXとRXの交差、共通GNDを確認する。デバッグ端子はUART4を使う。
 
 `mother_4steer_v3`のJ13は1番がGND、2番がMain RX（PC0、`CM4_TX`）、3番がMain TX（PC1、`CM4_RX`）。Radxa ZEROのUART_AO_Bを使う場合、J13の1・2・3番をそれぞれZEROの物理ピン9・11・7に接続する。
 
-| 方向 | フレーム | 実装 |
-|---|---|---|
-| SBC → Main | [Orion互換72 byte指令](../specs/common/control_packet.md#cm4main-パケット72-バイト) | `0xFE`で同期し、byte 0～70の加算チェックサムを検証。64 byte本体を既存の`UPPER_CM4`入力へ渡す。種別3・5は既存の上位入力判定に従う。`FWVR`／`FWUP`は走行入力から除外。A/B構成で[Atlas保守要求](atlas_update.md)だけ別処理 |
-| Main → SBC | [移動計測](../specs/common/feedback_packet.md#atlasの移動計測)＋[共通128 byteフィードバック](../specs/common/feedback_packet.md)＋[駆動状態通知](../specs/common/drive_status.md) | `AB EB`（4WS）、CRC-8/ATM、最後に受理した上位指令の`check_counter`、TX登録数を格納。[制御診断](../specs/common/drive_status.md#atlasの制御診断)と[操舵範囲](../specs/common/drive_status.md#atlasの操舵範囲)を加えた248 byteのDMA送信とし、メインループから8 ms間隔を目標に送信。DMA送信中または周辺基板のFW更新中はその回を見送る |
-
 RXはDMA1 Channel3の512 byte循環バッファ、TXはChannel4の専用バッファを使う。LPUART1と両DMA IRQはBoard側が管理する。受信欠落・UARTエラー後は途中のフレームを破棄する。フレーム検証・入力の公開・フィードバックの生成はメインループで行う。
+
+## 上位入力と移動計測
 
 Mainで方位とマウスの世界座標変位が計算される。マウスはOrionの換算と取付位置補正を使い、累積値とCAN更新ごとの差分を送る。CAN受信後にIMUが1周期進んだ場合も最新の方位を使う。RTTのセンサー軸積算は独立している。
 

@@ -7,7 +7,8 @@ const oled_node_t oled_nodes[RX_COUNT] = {
     [G0_RX] = {0x201, 0}, [G1_RX] = {0x202, 0}, [G2_RX] = {0x203, 1}, [G3_RX] = {0x204, 1},  [STR0] = {0x230, 0},
     [STR1] = {0x232, 1},  [CAL0] = {0x510, 0},  [CAL1] = {0x512, 1},  [TMP0] = {0x290, 0},   [TMP1] = {0x292, 1},
     [BAT] = {0x215, 1},   [CAP] = {0x216, 1},   [IBAT] = {0x234, 1},  [FET] = {0x224, 1},    [FLAGS] = {0x244, 1},
-    [DRIB] = {0x204, 0},  [BALL1] = {0x240, 0}, [BALL2] = {0x240, 1}, [OPTICAL] = {0x241, 1}};
+    [DRIB] = {0x204, 0},  [BALL1] = {0x240, 0}, [BALL2] = {0x240, 1}, [OPTICAL] = {0x241, 1},
+    [SUB_VOLT] = {0x214, 0}};
 static oled_rx_t latest[RX_COUNT];
 const oled_rx_t *const oled_rx = latest;
 static oled_fault_t faults[4];

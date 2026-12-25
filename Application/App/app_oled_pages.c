@@ -439,7 +439,13 @@ static void raw_page(uint32_t now)
             decimal(3, "VALUE", power.value, selection == IBAT ? "A" : "V");
         }
     } else if (selection >= DRIB && orion_telemetry_decode(node->id, d, r->dlc, &val)) {
-        orion_values(&val);
+        if (selection == DRIB) {
+            decimal(3, "ESC RAW", val.value[0], "");
+        } else if (selection == BALL1) {
+            row(3, "DET %u POS %u", d[0], d[1]);
+        } else {
+            orion_values(&val);
+        }
     } else {
         row(3, "INVALID FRAME");
         oled_invert_row(3);
@@ -554,11 +560,11 @@ static void upper_pages(uint32_t now, const imu_status_t *imu, const power_board
     static const char *const titles[PAGE_COUNT] = {
         "HOME",       "FAULT",    "CAN1 AGE MS", "CAN1 STATS",  "CAN2 AGE MS", "CAN2 STATS",   "AUX AGE MS",
         "RX DETAIL",  "C610 RX",  "C610 CTRL",   "C610 TIME",   "STEER RX",    "STEER REF",    "STEER CAL",
-        "LIMIT MRAD", "POWER RX", "POWER FLAGS", "BUS VOLTAGE", "BALL / DRIB", "MOUSE",       "UPPER LINK",   "COMMAND",
+        "LIMIT MRAD", "POWER RX", "POWER FLAGS", "BUS VOLTAGE", "ATLAS SUB", "MOUSE",       "UPPER LINK",   "COMMAND",
         "VISION",     "SYSTEM",   "IMU",         "INPUTS",      "FW INFO",     "RPC / UPDATE", "ORION RX"};
     row(0, "%u.%u %s", group + 1, page - first[group] + 1, titles[page]);
     upper_input_t upper = app_upper_input_read(now);
-    const char *source = upper.source == UPPER_RTT ? "RTT" : upper.source == UPPER_CM4 ? "J13" : "NONE";
+    const char *source = upper.source == UPPER_RTT ? "RTT" : upper.source == UPPER_CM4 ? "SPI" : "NONE";
     const char *vision = upper.source == UPPER_NONE ? (upper.cm4.accepted || upper.rtt.accepted ? "STALE" : "--")
                          : upper.vision             ? "OK"
                                                     : "LOST";
@@ -744,17 +750,23 @@ static void upper_pages(uint32_t now, const imu_status_t *imu, const power_board
     case AUX: {
         orion_value_t v;
         if (age(DRIB, now) < 200 && orion_telemetry_decode(0x204, oled_rx[DRIB].data, oled_rx[DRIB].dlc, &v)) {
-            decimal(1, "SPEED", v.value[0], "RPS");
-            decimal(2, "ANGLE", v.value[1], "RAD");
+            decimal(1, "ESC RAW", v.value[0], "");
         } else {
             row(1, "C1 DRIB %s", age(DRIB, now) < 200 ? "N/A" : mark(age(DRIB, now), 200));
+        }
+        const oled_rx_t *voltage = &oled_rx[SUB_VOLT];
+        uint32_t elapsed = age(SUB_VOLT, now);
+        if (elapsed < 200 && orion_telemetry_decode(0x214, voltage->data, voltage->dlc, &v)) {
+            decimal(2, "214 SUB", v.value[0], "V");
+        } else {
+            row(2, "214 SUB %s", elapsed < 200 ? "N/A" : mark(elapsed, 200));
         }
         row(3, "DUTY %u PCT", test.dribbler_duty_percent);
         for (unsigned b = 0; b < 2; ++b) {
             const oled_rx_t *r = &oled_rx[BALL1 + b];
             uint32_t ms = age(BALL1 + b, now);
             if (ms < 200 && r->dlc == 8) {
-                row(4 + b, "C%u B0 %u B1 %u", b + 1, r->data[0], r->data[1]);
+                row(4 + b, b ? "C%u B0 %u B1 %u" : "C%u DET %u POS %u", b + 1, r->data[0], r->data[1]);
             } else {
                 row(4 + b, "C%u BALL %s", b + 1, ms < 200 ? "N/A" : mark(ms, 200));
                 if (ms != UINT32_MAX) {
@@ -792,9 +804,9 @@ static void upper_pages(uint32_t now, const imu_status_t *imu, const power_board
     }
     case LINKS:
         if (upper.cm4.age_ms != UINT32_MAX) {
-            row(1, "J13 %uHZ %luMS", upper.cm4.hz, (unsigned long)upper.cm4.age_ms % 1000000UL);
+            row(1, "SPI %uHZ %luMS", upper.cm4.hz, (unsigned long)upper.cm4.age_ms % 1000000UL);
         } else {
-            row(1, "J13 --");
+            row(1, "SPI --");
         }
         row(2, "OK %lu BAD %lu", (unsigned long)upper.cm4.accepted % 100000U,
             (unsigned long)upper.cm4.rejected % 100000U);
@@ -1012,11 +1024,11 @@ static void local_pages(uint32_t now, const power_board_status_t *p, const motor
         }
         row(7, "C CAL L/R ANG U/D RPM");
     } else if (mode == 4U) {
-        float rps;
+        float speed_raw;
         row(0, "M4 DRIBBLER");
         battery_row(1, now);
-        if (app_power_features_dribbler(now, &rps)) {
-            numeric_row(2, "CAN1", rps * 60.0f, "RPM");
+        if (app_power_features_dribbler(now, &speed_raw)) {
+            decimal(2, "ESC RAW", speed_raw, "");
         } else {
             row(2, "CAN1 NO FRESH RX");
         }

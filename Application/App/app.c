@@ -58,9 +58,7 @@ void app_process(void)
         board_can_frame_t frame;
         for (unsigned int n = 0; n < 20U && board_can_receive((board_can_bus_t)bus, &frame); ++n) {
             bool ready = app_board_reset_status() == BOARD_RESET_READY;
-#ifdef ATLAS_SPI
             if (bus == BOARD_CAN_1) app_sub_update_accept(&frame);
-#endif
             bool power_frame = app_power_update_accept((board_can_bus_t)bus, &frame) ||
                 app_power_features_accept((board_can_bus_t)bus, &frame);
             bool motor_frame = app_steer_update_accept((board_can_bus_t)bus, &frame) ||
@@ -81,9 +79,7 @@ void app_process(void)
     user_switch_t pressed = user_switch_read();
     bool remote_button = app_host_rtt_process(now, mode, &pressed);
     started = board_cycles();
-#ifdef ATLAS_SPI
     app_sub_update_process(now);
-#endif
     app_cm4_uart_receive(now);
     uint32_t rx_cycles = board_cycles() - started;
     started = board_cycles();

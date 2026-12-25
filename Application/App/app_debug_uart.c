@@ -342,10 +342,10 @@ void app_debug_uart_process(uint32_t now)
     case KICKER: kicker(&power, now); break;
     case MOUSE: mouse_page(now); break;
     case DRIBBLER: {
-        float rps;
-        append("R[rps]=");
-        bool valid = app_power_features_dribbler(now, &rps);
-        decimal(rps, true, 7, valid ? NULL : "--");
+        float speed_raw;
+        append("ESC[raw]=");
+        bool valid = app_power_features_dribbler(now, &speed_raw);
+        decimal(speed_raw, true, 7, valid ? NULL : "--");
         break;
     }
     case ODOM: odom(); break;
@@ -356,7 +356,7 @@ void app_debug_uart_process(uint32_t now)
         app_cm4_link_t s = app_cm4_link(now);
         const char *state = s.frame_age == UINT32_MAX ? "NONE" : s.frame_age >= 500 ? "LOST" :
                             s.accepted_age >= 500 ? "REJECT" : s.change_age >= 500 ? "FIXED" : "OK";
-        append("J13 %s ms", state);
+        append("SPI %s ms", state);
         const uint32_t ages[] = {s.frame_age, s.accepted_age, s.change_age};
         static const char *const label[] = {"RX","OK","CHG"};
         for (unsigned i=0; i<3; ++i) {
@@ -375,7 +375,7 @@ void app_debug_uart_process(uint32_t now)
         break;
     }
     case LATENCY: {
-        static const char *const labels[] = {"CAN","CTRL","J13","OLED"};
+        static const char *const labels[] = {"CAN","CTRL","SPI","OLED"};
         append("cyc last/max");
         for (unsigned i = 0; i < DIAG_COUNT; ++i) {
             diag_time_t t = app_diagnostics->section[i];

@@ -6,7 +6,7 @@
 
 RoboCup SSL用ロボットの4輪ステアリング機体に搭載するメイン制御ボードです。2026-09-13に提示された要求として、次を定義します。
 
-- [上位通信](cm4_uart.md)はビルド時にJ15 SPI2とJ13 UARTから選ぶ。
+- [上位通信](cm4_uart.md)は全構成でJ15 SPI2を使う。J13 UARTは保守専用とする。
 - 機体内部の高速なフィードバック制御を担う。制御対象、CM4やアクチュエーター側基板との制御分担は今後決定する。周期はユーザー指定の500 Hzとする。
 - 通常動作とボタン操作による出力デバッグなど、単純なモード切替を行う。
 
@@ -15,7 +15,7 @@ RoboCup SSL用ロボットの4輪ステアリング機体に搭載するメイ�
 | 通常モード | CM4からのコマンドを受け付けて動作する | [共通の設計案・未決事項](../specs/proposals/control_modes.md#実装前に確定する事項)を参照 |
 | モーターデバッグ | SW7のコード3で、ボタンからAtlasの初期化・角度指令・C610速度指令を操作する | [操作と実機確認](atlas_bringup.md#モーターデバッグの操作) |
 
-モーターデバッグへの出入りと停止処理を実装済みです。J13のUARTで上位指令を受け、診断、帰還送信、[極座標手動操作](atlas_bringup.md#j13で極座標手動操作)と[Mode 5 A1](atlas_bringup.md#mode-5-a1)・[制御診断](../specs/common/drive_status.md#atlasの制御診断)、[操舵初期化キャリブレーション](atlas_bringup.md#j13で操舵を初期化キャリブレーション)に使います。上位指令による通常走行は未実装です。基礎ドライバと[CAN・IMU・OLED](peripherals.md)の取得・診断機能の実機検証は[検証記録](records/README.md)にまとめています。
+モーターデバッグへの出入りと停止処理を実装済みです。J15のSPI2で上位指令を受け、診断、帰還送信、[極座標手動操作](atlas_bringup.md#j13で極座標手動操作)と[Mode 5 A1](atlas_bringup.md#mode-5-a1)・[制御診断](../specs/common/drive_status.md#atlasの制御診断)、[操舵初期化キャリブレーション](atlas_bringup.md#j13で操舵を初期化キャリブレーション)に使います。上位指令による通常走行は未実装です。基礎ドライバと[CAN・IMU・OLED](peripherals.md)の取得・診断機能の実機検証は[検証記録](records/README.md)にまとめています。
 
 ## 通信仕様と実装状況
 
@@ -25,7 +25,7 @@ AtlasのMain―周辺基板間の具体的なID・payload・周期・予約は[C
 
 | 対象 | 参照する契約・設計 | 本FWの状態 |
 |---|---|---|
-| 上位SBCからの指令 | [共通コマンド](../specs/common/control_packet.md) | J15またはJ13の72 byte指令を上位入力へ渡す。[SW7とOLED](design/local_modes_oled.md) |
+| 上位SBCからの指令 | [共通コマンド](../specs/common/control_packet.md) | J15の72 byte指令を上位入力へ渡す。[SW7とOLED](design/local_modes_oled.md) |
 | MainからSBCへの帰還 | [共通帰還](../specs/common/feedback_packet.md) | 8 msごとに移動計測・共通帰還・駆動状態・制御診断・操舵範囲をまとめる |
 | SPIの物理条件・転送手順 | [SPI2転送](../specs/common/atlas_spi.md) | [J15](hardware.md)で停止指令と帰還の往復を確認済み |
 | CAN機器通信 | [Orion CAN契約](../specs/common/orion_can.md)・[Atlas CAN](design/atlas_can.md) | Classic CAN転送、Atlas/C610のデバッグ制御、CAN2電源API、Orion受信解析を実装。[バス割当](atlas_bringup.md#バスと車輪)の実配線・車輪位置は結合時に照合 |
@@ -81,7 +81,7 @@ AtlasのMain―周辺基板間の具体的なID・payload・周期・予約は[C
 
 `main()`はHALとクロックを初期化し、GPIO、ADC1、FDCAN1/2、I2C1、LPUART1、UART4、SPI1/2、TIM1/2/3、CORDICの初期化関数を呼び出します。その後、USER CODEから`app_init()`を呼び、`while (1)`で`app_process()`を繰り返します。
 
-AppはUART4デバッグ、ADCユーザーSW、両Classic CAN、IMU取得の状態管理、OLED検出を開始し、制御IRQ開始後に4音、初回の給電開始後に6音が鳴ります。メイン処理で起動時の周辺基板確認、CAN受信の振り分け、モーターデバッグ、IMU取得、OLED表示、UART入力・状態表示、ブザー時間管理を行います。通常制御用のTIM6 IRQ入口は500 Hz、UART状態表示はmainのp()で10 Hzです。[J13通信断の自動再起動](cm4_uart.md#通信断と自動再起動)はMainだけが対象です。[起動時の周辺基板リセット](atlas_bringup.md#起動時の周辺基板リセット) · [基礎ドライバ](drivers.md)
+AppはUART4デバッグ、ADCユーザーSW、両Classic CAN、IMU取得の状態管理、OLED検出を開始し、制御IRQ開始後に4音、初回の給電開始後に6音が鳴ります。メイン処理で起動時の周辺基板確認、CAN受信の振り分け、モーターデバッグ、IMU取得、OLED表示、UART入力・状態表示、ブザー時間管理を行います。通常制御用のTIM6 IRQ入口は500 Hz、UART状態表示はmainのp()で10 Hzです。[SPI通信断の自動再起動](cm4_uart.md#通信断と自動再起動)はMainだけが対象です。[起動時の周辺基板リセット](atlas_bringup.md#起動時の周辺基板リセット) · [基礎ドライバ](drivers.md)
 
 `Application/Board/board_gpio.c`には、名前付きデジタル入力の生レベル取得とLED端子のレベル設定を実装しています。LEDはHigh点灯の指定に従い、Appで[通信と動作状態](drivers.md#ledの状態表示)の表示に使います。[コード階層](architecture.md)に各層の責務、依存方向、旧世代の実装から整理する方針を定義しています。
 

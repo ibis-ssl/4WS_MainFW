@@ -4,7 +4,6 @@
 #include <string.h>
 
 enum { PROBE = 128 };
-#ifdef ATLAS_SPI
 #include "main.h"
 enum { SIZE = SPI_BATCH };
 static uint8_t command[SPI_COMMAND], feedback[SPI_BATCH];
@@ -51,9 +50,6 @@ void board_spi_publish(const uint8_t *batch)
     ready = true;
     HAL_NVIC_EnableIRQ(EXTI9_5_IRQn);
 }
-#else
-enum { SIZE = PROBE };
-#endif
 static uint8_t rx[SIZE + 1], tx[SIZE];
 static uint32_t cr1, cr2;
 static DMA_HandleTypeDef in, out;
@@ -96,7 +92,6 @@ void EXTI9_5_IRQHandler(void)
     /* 余分な1バイトも受けて長さ超過を検出する。応答は次のCS区間で返す。 */
     unsigned length = sizeof(rx) - in.Instance->CNDTR;
     memset(tx, 0, SIZE);
-#ifdef ATLAS_SPI
     if (length == SPI_SUB) {
         if (!memcmp(rx, "SUB1", 4)) {
             memcpy(sub_request, rx, SPI_SUB);
@@ -115,9 +110,7 @@ void EXTI9_5_IRQHandler(void)
             memcpy(tx, feedback, SIZE);
             ready = false;
         }
-    } else
-#endif
-    if (length == PROBE && !memcmp(rx, "A7Z?", 4)) {
+    } else if (length == PROBE && !memcmp(rx, "A7Z?", 4)) {
         memcpy(tx, "G474", 4);
         for (unsigned i = 4; i < PROBE; ++i) { tx[i] = rx[i] ^ 0xa5U; }
     }
