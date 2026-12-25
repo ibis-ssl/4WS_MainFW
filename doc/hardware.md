@@ -153,4 +153,4 @@ PA0～PA3はアナログ設定ですが、regular conversionはADC1_IN3（PA2、
 
 SPI1はIMU用のマスターです。SPI_IMU_CSは初期Lowで、Board開始時にHighへ戻し、転送時だけLowにします。
 
-J15は専用のSPI2スレーブです。1番はGND、2番はPC6（CS）、3番はPB13（SCK）、4番はPB14（MISO）、5番はPB15（MOSI）です。PC6はプルアップ入力です。ソフトウェアNSSを使用し、CSがHighの間もMISOが駆動されるため、他のスレーブと共有しないでください。CSを出力する旧FWへ戻す前にハーネスを外してください。J13のUARTと独立しており、SPIで駆動指令を受理しません。
+J15は専用のSPI2スレーブです。1番はGND、2番はPC6（CS）、3番はPB13（SCK）、4番はPB14（MISO）、5番はPB15（MOSI）です。PC6はプルアップ入力です。ソフトウェアNSSを使用し、CSがHighの間もMISOが駆動されるため、他のスレーブと共有しないでください。CSを出力する旧FWへ戻す前にハーネスを外してください。[SPI版](cm4_uart.md)ではJ15で指令・帰還を扱い、J13で保守要求を受け付けます。

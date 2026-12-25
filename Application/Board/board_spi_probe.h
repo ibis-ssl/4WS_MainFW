@@ -1,4 +1,10 @@
-/* 専用SPI2バスで駆動指令を扱わず、配線の双方向疎通を確認する。 */
+/* J15の疎通試験とSPI構成の指令・帰還を扱う。 */
 #pragma once
 #include <stdbool.h>
+#include <stdint.h>
 bool board_spi_probe_init(void);
+#ifdef ATLAS_SPI
+enum { SPI_BATCH = 248, SPI_COMMAND = 72 };
+bool board_spi_read(uint8_t *data);
+void board_spi_publish(const uint8_t *batch);
+#endif

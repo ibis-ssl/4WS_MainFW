@@ -1,9 +1,39 @@
-/* SPI2の疎通試験。DMA1の5/6とPC6の立ち上がり割り込みで次の応答を準備する。 */
+/* SPI2の指令、帰還、疎通試験。DMA1の5/6とPC6の立ち上がり割り込みで次の応答を準備する。 */
 #include "Board/board_spi_probe.h"
 #include "spi.h"
 #include <string.h>
 
-enum { SIZE = 128 };
+enum { PROBE = 128 };
+#ifdef ATLAS_SPI
+#include "main.h"
+enum { SIZE = SPI_BATCH };
+static uint8_t command[SPI_COMMAND], feedback[SPI_BATCH];
+static volatile bool pending, ready;
+static volatile uint32_t arrived;
+
+/* メインループとの受け渡しはEXTIだけを短時間マスクする。滞留した指令を再生しない。 */
+bool board_spi_read(uint8_t *data)
+{
+    if (!pending) return false;
+    HAL_NVIC_DisableIRQ(EXTI9_5_IRQn);
+    bool fresh = HAL_GetTick() - arrived < 8U;
+    if (fresh) memcpy(data, command, sizeof(command));
+    pending = false;
+    HAL_NVIC_EnableIRQ(EXTI9_5_IRQn);
+    return fresh;
+}
+
+void board_spi_publish(const uint8_t *batch)
+{
+    HAL_NVIC_DisableIRQ(EXTI9_5_IRQn);
+    memcpy(feedback, batch, sizeof(feedback));
+    __DMB();
+    ready = true;
+    HAL_NVIC_EnableIRQ(EXTI9_5_IRQn);
+}
+#else
+enum { SIZE = PROBE };
+#endif
 static uint8_t rx[SIZE + 1], tx[SIZE];
 static uint32_t cr1, cr2;
 static DMA_HandleTypeDef in, out;
@@ -44,11 +74,25 @@ void EXTI9_5_IRQHandler(void)
     out.Instance->CCR &= ~DMA_CCR_EN;
     __DMB();
     /* 余分な1バイトも受けて長さ超過を検出する。応答は次のCS区間で返す。 */
-    if (in.Instance->CNDTR == 1 && !memcmp(rx, "A7Z?", 4)) {
+    unsigned length = sizeof(rx) - in.Instance->CNDTR;
+    memset(tx, 0, SIZE);
+#ifdef ATLAS_SPI
+    if (length == SIZE) {
+        if (rx[0] == 0xfeU) {
+            memcpy(command, rx, sizeof(command));
+            arrived = HAL_GetTick();
+            __DMB();
+            pending = true;
+        }
+        if (ready) {
+            memcpy(tx, feedback, SIZE);
+            ready = false;
+        }
+    } else
+#endif
+    if (length == PROBE && !memcmp(rx, "A7Z?", 4)) {
         memcpy(tx, "G474", 4);
-        for (unsigned i = 4; i < SIZE; ++i) { tx[i] = rx[i] ^ 0xa5U; }
-    } else {
-        memset(tx, 0, SIZE);
+        for (unsigned i = 4; i < PROBE; ++i) { tx[i] = rx[i] ^ 0xa5U; }
     }
     arm();
 }

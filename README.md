@@ -4,9 +4,9 @@
 
 STM32G474RET6を使用するRoboCup SSL用4輪ステアリング機体のメイン制御ボード向けファームウェアです。STM32CubeMXが生成した初期化コードとCMakeプロジェクトを土台にしています。
 
-機体内部の高速なフィードバック制御と単純なモード切替を担います。上位SBCとの暫定通信にはJ13のOrion互換UART（1 Mbps・8N1）を使います。通常モードではCM4からのコマンドに従って動作し、出力デバッグモードではボタン操作でアクチュエーターを動かす方針です。指令は共通コマンド、帰還は共通128バイトfeedbackを採用する[設計案](specs/proposals/control_modes.md)があります。[暫定UART仕様](doc/cm4_uart.md)に実装範囲を、[概要](doc/overview.md#通信仕様と実装状況)に将来のSPI案を記載しています。
+上位SBCとの[指令・帰還](doc/cm4_uart.md)には、Cubie A7ZではJ15 SPI2、Radxa ZEROではJ13 UARTを使います。SPI版でもFW更新にはJ13を使います。
 
-Classic CAN転送と旧電源基板通信、Orion形式のCANテレメトリー受信、ICM-20602の加速度・角速度・温度取得、SH1106（128x64）の診断表示、UART4デバッグ、Hz指定ブザー、旧HW互換のADCユーザーSWを実装しています。モーターデバッグモードではMain上のボタンからAtlas操舵とC610の速度制御を行えます。J13のUART送受信と[操舵初期化キャリブレーション](doc/atlas_bringup.md#j13で操舵を初期化キャリブレーション)は[実機確認済み](doc/records/2026-12/network_steer_init_20261211.md)です。SW7=0～2で[ネットワーク極座標操作](doc/atlas_bringup.md#j13で極座標手動操作)と[Mode 5 A1](doc/atlas_bringup.md#mode-5-a1)に対応します。低速試験で回転数の振動があり、接地走行は未確認です。[J15のSPI2](doc/hardware.md)では配線の疎通を確認できます。通常AI指令による走行とSPI経由の制御は未実装です。
+Classic CAN転送と旧電源基板通信、Orion形式のCANテレメトリー受信、ICM-20602の加速度・角速度・温度取得、SH1106（128x64）の診断表示、UART4デバッグ、Hz指定ブザー、旧HW互換のADCユーザーSWを実装しています。モーターデバッグモードではMain上のボタンからAtlas操舵とC610の速度制御を行えます。J13のUART送受信と[操舵初期化キャリブレーション](doc/atlas_bringup.md#j13で操舵を初期化キャリブレーション)は[実機確認済み](doc/records/2026-12/network_steer_init_20261211.md)です。SW7=0～2で[ネットワーク極座標操作](doc/atlas_bringup.md#j13で極座標手動操作)と[Mode 5 A1](doc/atlas_bringup.md#mode-5-a1)に対応します。低速試験で回転数の振動があり、接地走行は未確認です。[J15のSPI2](doc/hardware.md)ではPCからの停止指令と帰還の往復を確認しました。通常AI走行は未実装です。
 
 モードスイッチSW7のコードを **3** に設定し、ボタンを一度すべて離します。中央を一度押すと全4軸の初期化キャリブレーションを開始します。左右を押している間は、各軸の許容範囲内で目標角度を毎秒90°ずつ変えます。上／下ではC610全4輪を正／負方向へ回します。CAN1にステア基板ID 0とC610 ID 1・2、CAN2にステア基板ID 1とC610 ID 3・4、電源基板を接続します。[操作と確認手順](doc/atlas_bringup.md#モーターデバッグの操作)
 

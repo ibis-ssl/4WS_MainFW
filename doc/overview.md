@@ -6,7 +6,7 @@
 
 RoboCup SSL用ロボットの4輪ステアリング機体に搭載するメイン制御ボードです。2026-09-13に提示された要求として、次を定義します。
 
-- 当初はochin-CM4v2上のCM4とSPI通信する予定だった。暫定実装では上位SBCと[J13のOrion互換UART](cm4_uart.md)で通信する。
+- [上位通信](cm4_uart.md)はビルド時にJ15 SPI2とJ13 UARTから選ぶ。
 - 機体内部の高速なフィードバック制御を担う。制御対象、CM4やアクチュエーター側基板との制御分担は今後決定する。周期はユーザー指定の500 Hzとする。
 - 通常動作とボタン操作による出力デバッグなど、単純なモード切替を行う。
 
@@ -23,12 +23,12 @@ AtlasのMain―周辺基板間の具体的なID・payload・周期・予約は[C
 
 | 対象 | 参照する契約・設計 | 本FWの状態 |
 |---|---|---|
-| 上位SBCからの指令 | [共通コマンド](../specs/common/control_packet.md)、[拡張モードの配置](../specs/common/control_modes.md)、[SPI設計案](../specs/proposals/control_modes.md) | J13の72 byte指令を既存の上位入力へ渡す。SPIによる機体制御は未実装。[SW7とOLED](design/local_modes_oled.md) |
-| MainからCM4への帰還 | [共通128バイトfeedback](../specs/common/feedback_packet.md) | J13から取得済みの項目とCRCを格納して送信。SPIによる共通帰還は未実装 |
-| SPIの物理条件・転送手順 | [SPI設計案](../specs/proposals/control_modes.md#4ws-mainへのspi転送仮仕様) | [J15](hardware.md)はSPI2スレーブの疎通試験専用。制御指令と共通帰還は未実装 |
+| 上位SBCからの指令 | [共通コマンド](../specs/common/control_packet.md) | J15またはJ13の72 byte指令を上位入力へ渡す。[SW7とOLED](design/local_modes_oled.md) |
+| MainからSBCへの帰還 | [共通帰還](../specs/common/feedback_packet.md) | 8 msごとに移動計測・共通帰還・駆動状態・制御診断・操舵範囲をまとめる |
+| SPIの物理条件・転送手順 | [SPI2転送](../specs/common/atlas_spi.md) | [J15](hardware.md)で停止指令と帰還の往復を確認済み |
 | CAN機器通信 | [Orion CAN契約](../specs/common/orion_can.md)・[Atlas CAN](design/atlas_can.md) | Classic CAN転送、Atlas/C610のデバッグ制御、CAN2電源API、Orion受信解析を実装。[バス割当](atlas_bringup.md#バスと車輪)の実配線・車輪位置は結合時に照合 |
 
-J13のフィードバックとUART4ログ・SWD診断RAMは独立しています。J13で採用したOrion互換の通信範囲と未実装項目は[暫定UART仕様](cm4_uart.md)を参照してください。文書の所有範囲は[管理境界](specs_migration.md)を参照してください。
+上位へのフィードバックとUART4ログ・SWD診断RAMは独立しています。対応するフレームと未実装項目は[上位通信](cm4_uart.md)を参照してください。文書の所有範囲は[管理境界](specs_migration.md)を参照してください。
 
 ## 旧世代ボードの参照先
 
@@ -42,7 +42,7 @@ J13のフィードバックとUART4ログ・SWD診断RAMは独立しています
 | `Core/Src/ai_comm.c`、`Core/Inc/robot_packet.h` | 上位通信の処理とパケット定義 |
 | `Core/Src/state_func.c`、`Core/Src/robot_control.c` | モードごとの処理と制御の構成 |
 
-旧世代ではCM4との通信にUSART2を使用しています。4WS向けの指令・帰還の採用設計と未確定のSPI転送手順は[通信仕様と実装状況](#通信仕様と実装状況)を参照してください。2026-09-13の追加要求により、CAN、デバッグUART、ブザーPWM、ユーザーSWなど同等化できる部分は旧世代と同等仕様にする方針です。[ドライバ互換調査](driver_compatibility.md)は旧ソースの調査履歴として保持します。4WSの操作モード、CAN機器割当、制御方式、ブートローダー構成は別途定義します。共通契約はspecsを参照し、移植時は該当ソースと照合します。
+旧世代ではCM4との通信にUSART2を使用しています。4WS向けの指令・帰還の採用設計とSPI転送手順は[通信仕様と実装状況](#通信仕様と実装状況)を参照してください。2026-09-13の追加要求により、CAN、デバッグUART、ブザーPWM、ユーザーSWなど同等化できる部分は旧世代と同等仕様にする方針です。[ドライバ互換調査](driver_compatibility.md)は旧ソースの調査履歴として保持します。4WSの操作モード、CAN機器割当、制御方式、ブートローダー構成は別途定義します。共通契約はspecsを参照し、移植時は該当ソースと照合します。
 
 ## 対象
 

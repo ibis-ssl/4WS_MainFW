@@ -1,4 +1,4 @@
-/* J13の受信指令を上位入力へ渡し、取得済みの基板状態を共通feedbackへ格納する。 */
+/* J13またはJ15の受信指令を上位入力へ渡し、取得済みの基板状態を共通feedbackへ格納する。 */
 #include "App/app_cm4_uart.h"
 #ifdef ATLAS_SLOT
 #include "App/app_atlas_update.h"
@@ -8,6 +8,7 @@
 #include "App/app_power_features.h"
 #include "App/app_upper_input.h"
 #include "Board/board_cm4_uart.h"
+#include "Board/board_spi_probe.h"
 #include "Device/power_board.h"
 #include "Protocol/cm4_uart_packet.h"
 #include <math.h>
@@ -63,35 +64,64 @@ bool app_cm4_uart_init(uint32_t now)
     return board_cm4_uart_init();
 }
 
+static void accept_command(const uint8_t *data, uint32_t now)
+{
+    link.frame_at = now;
+    link.seen = true;
+    link.lost = false;
+    if (link.accepted && check_counter == data[1]) { ++link.repeats; }
+    if (app_upper_input_accept(UPPER_CM4, data, CM4_UART_COMMAND_BODY_SIZE, now)) {
+        if (check_counter != data[1]) {
+            link.changed_at = now;
+            link.changed = true;
+        }
+        link.accepted = true;
+        link.accepted_at = now;
+        check_counter = data[1];
+    }
+}
+
 void app_cm4_uart_receive(uint32_t now)
 {
     /* 連続入力でも他のメインループ処理へ戻れるよう、1回のデコード量に上限を設ける。 */
     uint8_t bytes[256];
     bool discontinuity;
     size_t count = board_cm4_uart_read(bytes, sizeof(bytes), &discontinuity);
+#ifdef ATLAS_SPI
+    /* J13は保守専用。SPIはCSごとに独立して検査し、別転送の断片を連結しない。 */
+    for (size_t i = 0; i < count; ++i) {
+        if (discontinuity && i == 0) rx.used = 0;
+        (void)cm4_uart_rx_byte(&rx, bytes[i]);
+#ifdef ATLAS_SLOT
+        if (rx.maintenance && app_atlas_request(rx.data, now)) link.lost = false;
+#endif
+    }
+    static cm4_uart_rx_t spi_rx;
+    _Static_assert((int)SPI_COMMAND == (int)CM4_UART_COMMAND_SIZE, "SPI command");
+    if (!board_spi_read(bytes)) return;
+    spi_rx.used = 0;
+    for (unsigned i = 0; i < SPI_COMMAND; ++i) {
+        if (cm4_uart_rx_byte(&spi_rx, bytes[i])) {
+            accept_command(spi_rx.data, now);
+            received = true;
+            last_rx = now;
+        }
+    }
+    rx.checksum_errors += spi_rx.checksum_errors;
+    spi_rx.checksum_errors = 0;
+#else
     if (count != 0U) { received = true; last_rx = now; }
     if (discontinuity) { rx.used = 0; }
     for (size_t i = 0; i < count; ++i) {
         if (cm4_uart_rx_byte(&rx, bytes[i])) {
-            link.frame_at = now;
-            link.seen = true;
-            link.lost = false;
-            if (link.accepted && check_counter == rx.data[1]) { ++link.repeats; }
-            if (app_upper_input_accept(UPPER_CM4, rx.data, CM4_UART_COMMAND_BODY_SIZE, now)) {
-                if (check_counter != rx.data[1]) {
-                    link.changed_at = now;
-                    link.changed = true;
-                }
-                link.accepted = true;
-                link.accepted_at = now;
-                check_counter = rx.data[1];
-            }
+            accept_command(rx.data, now);
         }
 #ifdef ATLAS_SLOT
         /* 保守中の照会も切断継続を解除する。走行用の受信時刻は更新しない。 */
         if (rx.maintenance && app_atlas_request(rx.data, now)) link.lost = false;
 #endif
     }
+#endif
 }
 
 static void diag_word(uint8_t *dst, int32_t value)
@@ -217,5 +247,11 @@ void app_cm4_uart_feedback(uint32_t now, bool maintenance)
     }
     memcpy(batch+36, &diff, 4);
     cm4_uart_finish_motion(batch, next_sequence, check_counter);
+#ifdef ATLAS_SPI
+    _Static_assert(sizeof(batch) == SPI_BATCH, "SPI feedback");
+    board_spi_publish(batch);
+    tx_sequence = next_sequence;
+#else
     if (board_cm4_uart_write(batch, sizeof(batch))) { tx_sequence = next_sequence; }
+#endif
 }
