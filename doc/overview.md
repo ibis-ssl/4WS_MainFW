@@ -19,6 +19,8 @@ RoboCup SSL用ロボットの4輪ステアリング機体に搭載するメイ�
 
 ## 通信仕様と実装状況
 
+[ドリブラーとキッカーの手動操作](power_bringup.md#ネットワーク手動操作の補機)はSW7のコード0～2で使う。
+
 [Cubie A7ZからのAtlas Sub更新](atlas_update.md#cubie-a7zからatlas-subを更新する)にはJ15とCAN1を使う。
 
 AtlasのMain―周辺基板間の具体的なID・payload・周期・予約は[CAN詳細案](design/atlas_can.md)と[ID一覧CSV](design/atlas_can_ids.csv)で管理します。Mainのモーターデバッグは[Classic 2軸16 bit集約](design/atlas_can_classic16.md)を使います。設定したバス・車輪割当と実機確認項目は[結合開発](atlas_bringup.md)を参照してください。

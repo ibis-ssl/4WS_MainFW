@@ -67,15 +67,19 @@ static bool accept_polar(input_t *input, const uint8_t *data, uint32_t now)
             if (be16(data+i) == 65535U) { return false; }
         }
     } else if (data[23] != 3U) { return false; }
-    if ((data[22] & ~(PAD_POLAR | FIELD_YAW | 9U)) || data[1] > 200U) { return false; }
+    if ((data[22] & ~(PAD_POLAR | FIELD_YAW | 11U)) || data[1] > 200U) { return false; }
     if (data[22] & 8U) { input->pad_vx = input->pad_vy = 0; return true; }
+    /* 充電は専用の許可値に限定し、通常AIの強度指定とは分ける。 */
+    if ((data[11] && data[11] != 20U) ||
+        (data[10] && (data[10] != 20U || memcmp(data + 50, "KCK1", 4) != 0)) ||
+        ((data[22] & 2U) && !data[10])) return false;
     int32_t speed = (int32_t)be16(data + 24) - 32767;
     int32_t angle = (int32_t)be16(data + 26) - 32767;
     int32_t limit = (int32_t)be16(data + 14) - 32767;
     int32_t accel = (int32_t)be16(data + 12) - 32767;
     int32_t omega = (int32_t)be16(data + 16) - 32767;
     if (speed < 0 || speed > limit || limit < 10 || limit > 5000 || angle < -3142 || angle > 3142 ||
-        accel < 100 || accel > 20000 || omega < 100 || omega > 10000 || data[10] || data[11] ||
+        accel < 100 || accel > 20000 || omega < 100 || omega > 10000 ||
         be16(data + 8) == UINT16_MAX) { return false; }
     if (fresh(input, now) && (input->data[22] & PAD_POLAR)) {
         unsigned int delta = (201U + data[1] - input->data[1]) % 201U;
@@ -148,6 +152,8 @@ upper_input_t app_upper_input_read(uint32_t now)
     out.stop = (data[22] & 8U) != 0U;
     out.steer_init = (data[22] & STEER_INIT) != 0U;
     out.pad_polar = (data[22] & PAD_POLAR) != 0U;
+    out.pad_charge = out.pad_polar && !out.stop && memcmp(data + 50, "KCK1", 4) == 0;
+    out.chip = (data[22] & 2U) != 0U;
     out.field_yaw = (data[22] & FIELD_YAW) != 0U;
     out.vision = (data[22] & 1U) != 0U;
     out.vision_x_mm = (int32_t)be16(data + 2) - 32767;

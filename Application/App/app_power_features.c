@@ -1,5 +1,6 @@
-/* 電源の復帰と、モードスイッチで選んだ単発ベンチ操作を管理する。 */
+/* 電源の復帰と、手動操作・ベンチ操作の補機出力を管理する。 */
 #include "App/app_power_features.h"
+#include "App/app_upper_input.h"
 #include "App/app_board_reset.h"
 #include "App/app_motor_debug.h"
 #include "Device/power_board.h"
@@ -18,6 +19,7 @@ static user_switch_t key;
 static bool neutral, press_used, armed, dribbler_active, dribbler_zero_sent, reset_sent;
 static bool fault_reset_neutral;
 static bool armed_remote, dribbler_remote;
+static bool pad_charge_used, pad_kick_held;
 static const char *block;
 static app_mouse_status_t mouse;
 static struct { bool seen; uint32_t at; float speed_raw; } dribbler;
@@ -31,6 +33,7 @@ void app_power_features_start(uint32_t now)
     last_kick = now - KICK_INTERVAL_MS;
     neutral = press_used = armed = dribbler_active = dribbler_zero_sent = reset_sent = false;
     notified = 0;
+    pad_charge_used = pad_kick_held = false;
     dribbler_duty_percent = 0;
     fault_reset_neutral = false;
     block = "STARTUP";
@@ -140,24 +143,43 @@ void app_power_features_process(uint32_t now, bool update_locked, uint8_t select
     }
     bool interlock = update_locked || fault || app_board_reset_status() != BOARD_RESET_READY ||
                      !power_board_battery_fresh(now) || !power_board_supply_on() || pressed == USER_SWITCH_INVALID;
+    upper_input_t input = app_upper_input_read(now);
+    bool pad = selected <= 2U && !interlock && !mode_changed && pressed == USER_SWITCH_NONE &&
+               app_motor_j13_state() == J13_ACTIVE && input.source == UPPER_CM4 &&
+               input.pad_polar && !input.stop && input.cm4.age_ms < 100U;
+    bool charge = pad && input.pad_charge;
+    bool kick_edge = charge && input.kick && !pad_kick_held;
+    pad_kick_held = input.kick != 0U;
+    if (!input.pad_charge || input.cm4.age_ms >= 100U) pad_charge_used = false;
     bool kicker_mode = selected == KICKER_AUTO || selected == KICKER_MANUAL;
     power_board_status_t power;
     (void)power_board_get_status(POWER_BOARD_CAN_BUS, &power);
     bool kicker_ready = power.capacitor_valid && now - power.capacitor_ms < TELEMETRY_MS &&
                         power.capacitor_voltage <= 110.0f && power.flags_valid &&
                         now - power.flags_ms < TELEMETRY_MS && (power.flags & 0x18U) == 0x18U;
-    if (interlock || mode_changed || !kicker_mode || !kicker_ready || pressed == USER_SWITCH_LEFT ||
+    if (interlock || mode_changed || (!kicker_mode && !charge) || !kicker_ready || pressed == USER_SWITCH_LEFT ||
         (armed && armed_remote && !remote_button) ||
         (armed && now - armed_at >= ARM_LIMIT_MS)) {
         if (armed) { neutral = false; }
         armed = false;
         power_board_test_stop();
     }
+    /* 未充電時の押下は保留しない。15秒の期限後は許可を一度解除する。 */
+    if (charge && kicker_ready && !pad_charge_used && !input.kick) {
+        pad_charge_used = true;
+        armed = power_board_test_charge();
+        armed_remote = false;
+        armed_at = now;
+    }
+    bool ball_present = ball.detected && now - ball.at < TELEMETRY_MS;
+    if (kick_edge && armed && kicker_ready && now - last_kick >= KICK_INTERVAL_MS &&
+        power_board_test_kick(input.chip, now)) last_kick = now;
     float speed_raw;
     if (dribbler.seen && !dribbler_zero_sent) { dribbler_zero_sent = send_dribbler(0.0f); }
-    bool drive = !interlock && dribbler_zero_sent && selected == DRIBBLER_MODE && neutral && pressed == USER_SWITCH_CENTER &&
-                 (!dribbler_active || dribbler_remote == remote_button) &&
-                 app_power_features_dribbler(now, &speed_raw);
+    bool local_drive = selected == DRIBBLER_MODE && neutral && pressed == USER_SWITCH_CENTER &&
+                       (!dribbler_active || dribbler_remote == remote_button);
+    bool drive = !interlock && !mode_changed && dribbler_zero_sent && power_board_supply_on() &&
+                 (local_drive || (pad && input.dribble)) && app_power_features_dribbler(now, &speed_raw);
     if (!drive && dribbler_active) {
         if (pressed == USER_SWITCH_CENTER) { neutral = false; }
         board_can_cancel_immediate_id(BOARD_CAN_1, 0x104U);
@@ -179,9 +201,8 @@ void app_power_features_process(uint32_t now, bool update_locked, uint8_t select
         if (interlock) { neutral = false; }
         return;
     }
-    if (pressed == USER_SWITCH_NONE) { neutral = true; return; }
+    if (pressed == USER_SWITCH_NONE) { neutral = true; }
     if (!neutral) { return; }
-    bool ball_present = ball.detected && now - ball.at < TELEMETRY_MS;
     if (drive && (!dribbler_active || now - drive_at >= 20U)) {
         if (send_dribbler(ball_present ? 0.5f : 0.2f)) {
             dribbler_active = true; dribbler_remote = remote_button;
@@ -189,7 +210,7 @@ void app_power_features_process(uint32_t now, bool update_locked, uint8_t select
         }
         else { neutral = false; }
     }
-    if (!kicker_mode || !kicker_ready || press_used) { return; }
+    if (pressed == USER_SWITCH_NONE || !kicker_mode || !kicker_ready || press_used) { return; }
     press_used = true;
     if (pressed == USER_SWITCH_FORWARD && !armed) {
         armed = power_board_test_charge();

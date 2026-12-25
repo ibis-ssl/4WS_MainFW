@@ -1977,6 +1977,54 @@ static void test_field_yaw(bool agile, bool change_frame)
     assert_stop(0); assert_stop(1);
 }
 
+/* モックのCAN送信記録で充電・一押し一発・通信断時の解除を検査する。 */
+static void test_pad_ball(bool chip)
+{
+    assert(app_init());
+    mock_gpio_low = 2;
+    manual_warmup();
+    uint8_t data[64] = {[0]=0xfe, [8]=0x7f, [9]=0xff, [12]=0x8b, [13]=0xb7,
+        [14]=0x81, [15]=0xf3, [16]=0x87, [17]=0xcf, [22]=0x28, [23]=3,
+        [24]=0x7f, [25]=0xff, [26]=0x7f, [27]=0xff};
+    board_can_frame_t flags = {.id=0x244,.length=8,.data={0x18}};
+    board_can_frame_t cap = {.id=0x216,.length=4,.data={0,0,0xc8,0x42}};
+    board_can_frame_t esc = {.id=0x204,.length=8};
+    assert(app_upper_input_accept(UPPER_CM4, data, 64, mock_tick));
+    motor_ticks(10,4095,true,3);
+    data[22] = 0x20;
+    data[10] = 20;
+    data[1]++;
+    assert(!app_upper_input_accept(UPPER_CM4, data, 64, mock_tick));
+    data[10] = 0;
+    unsigned first = can_sent_count[1];
+    for (unsigned i=0; i<34; i++) {
+        flags.received_ms = cap.received_ms = esc.received_ms = mock_tick;
+        assert(power_board_accept(BOARD_CAN_2, &flags) && power_board_accept(BOARD_CAN_2, &cap));
+        assert(app_power_features_accept(BOARD_CAN_1, &esc));
+        data[1]++;
+        data[11] = i < 4 ? 20 : 0;
+        if (i) memcpy(data + 50, "KCK1", 4);
+        data[10] = i >= 3 ? 20 : 0;
+        if (chip && data[10]) data[22] |= 2;
+        assert(app_upper_input_accept(UPPER_CM4, data, 64, mock_tick));
+        motor_ticks(20,4095,true,3);
+        assert(app_motor_j13_state() == J13_ACTIVE);
+        assert(app_power_features_status(mock_tick).armed == (i != 0));
+        assert(app_power_features_status(mock_tick).dribbler_duty_percent == (i < 4 ? 20 : 0));
+    }
+    unsigned shots=0, types=0;
+    for (unsigned i=first; i<can_sent_count[1]; i++) {
+        const board_can_frame_t *tx = &sent[1][i];
+        if (tx->id != 0x110) continue;
+        if (tx->data[0] == 2) { assert(tx->data[1] == chip); ++types; }
+        if (tx->data[0] == 3) { assert(tx->data[1] == 127); ++shots; }
+    }
+    assert(shots == 1 && types == 1);
+    motor_ticks(105,4095,true,3);
+    assert(app_power_features_bench_idle());
+    assert(latest_tx(1,0x110)->data[0]==1 && latest_tx(1,0x110)->data[1]==0);
+}
+
 static void test_network_polar(unsigned int mode, bool agile)
 {
     assert(app_init());
@@ -3130,6 +3178,7 @@ int main(int argc, char **argv)
     if (argc>1 && strcmp(argv[1],"boot")==0) { test_startup_reset_failure(); puts("PASS: startup reset timeout, offset fallback and interlock"); return 0; }
     if (argc>1 && strcmp(argv[1],"update")==0) { test_steer_update(); puts("PASS: steering temperatures and RTT-to-CAN firmware update"); return 0; }
     if (argc>1 && strcmp(argv[1],"power")==0) { test_power_supply(); puts("PASS: power keepalive, HV standby and shutdown"); return 0; }
+    if (argc>1 && strcmp(argv[1],"pad-ball")==0) { test_pad_ball(argc>2); puts("PASS: pad ball"); return 0; }
     if (argc>1 && strcmp(argv[1],"power-bench")==0) { test_power_bench(); puts("PASS: power limits, mouse and kicker mode interlock"); return 0; }
     if (argc>1 && strcmp(argv[1],"oled-groups")==0) { test_oled_groups(); puts("PASS: OLED 29 pages"); return 0; }
     if (argc>1 && strcmp(argv[1],"upper-oled")==0) { test_upper_oled(); puts("PASS: SW7, RTT priority, firmware IDs and OLED pages"); return 0; }

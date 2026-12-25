@@ -43,6 +43,8 @@ subprocess.run([compiler, '-std=c11', '-Wall', '-Wextra', '-Werror',
     '-I', str(root / 'Tests/mocks'), '-I', str(root / 'Application'),
     *[str(root / source) for source in sources], '-o', str(exe)], check=True, cwd=out)
 subprocess.run([str(exe)], check=True, cwd=out)
+subprocess.run([str(exe), 'pad-ball'], check=True, cwd=out)
+subprocess.run([str(exe), 'pad-ball', 'chip'], check=True, cwd=out)
 subprocess.run([str(exe), 'alarm'], check=True, cwd=out)
 subprocess.run([str(exe), 'led'], check=True, cwd=out)
 subprocess.run([str(exe), 'app'], check=True, cwd=out)
