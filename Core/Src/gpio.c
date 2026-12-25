@@ -54,7 +54,7 @@ void MX_GPIO_Init(void)
   HAL_GPIO_WritePin(GPIOA, SPI_IMU_CS_Pin|LED_3_Pin|LED_2_Pin, GPIO_PIN_RESET);
 
   /*Configure GPIO pin Output Level */
-  HAL_GPIO_WritePin(GPIOC, GPIO_PIN_4|CM4_CS_Pin|LED_G_Pin|LED_R_Pin
+  HAL_GPIO_WritePin(GPIOC, GPIO_PIN_4|LED_G_Pin|LED_R_Pin
                           |LED_B_Pin|LED_0_Pin, GPIO_PIN_RESET);
 
   /*Configure GPIO pin Output Level */
@@ -65,6 +65,12 @@ void MX_GPIO_Init(void)
   GPIO_InitStruct.Mode = GPIO_MODE_INPUT;
   GPIO_InitStruct.Pull = GPIO_PULLUP;
   HAL_GPIO_Init(GPIOC, &GPIO_InitStruct);
+
+  /*Configure GPIO pin : CM4_CS_Pin */
+  GPIO_InitStruct.Pin = CM4_CS_Pin;
+  GPIO_InitStruct.Mode = GPIO_MODE_INPUT;
+  GPIO_InitStruct.Pull = GPIO_PULLUP;
+  HAL_GPIO_Init(CM4_CS_GPIO_Port, &GPIO_InitStruct);
 
   /*Configure GPIO pin : IMU_FSYNC_Pin */
   GPIO_InitStruct.Pin = IMU_FSYNC_Pin;
@@ -79,9 +85,9 @@ void MX_GPIO_Init(void)
   GPIO_InitStruct.Speed = GPIO_SPEED_FREQ_LOW;
   HAL_GPIO_Init(GPIOA, &GPIO_InitStruct);
 
-  /*Configure GPIO pins : PC4 CM4_CS_Pin LED_G_Pin LED_R_Pin
+  /*Configure GPIO pins : PC4 LED_G_Pin LED_R_Pin
                            LED_B_Pin LED_0_Pin */
-  GPIO_InitStruct.Pin = GPIO_PIN_4|CM4_CS_Pin|LED_G_Pin|LED_R_Pin
+  GPIO_InitStruct.Pin = GPIO_PIN_4|LED_G_Pin|LED_R_Pin
                           |LED_B_Pin|LED_0_Pin;
   GPIO_InitStruct.Mode = GPIO_MODE_OUTPUT_PP;
   GPIO_InitStruct.Pull = GPIO_NOPULL;

@@ -11,7 +11,7 @@
 | 機体 | RoboCup SSL用の4輪ステアリング機体 | 駆動・操舵用アクチュエーター、ドライバー、フィードバックセンサーの構成 |
 | メイン制御ボード | 機体内の高速フィードバック制御と単純なモード切替を担当。TIM6で500 Hz | 制御演算・制御分担 |
 | 上位側HW | 暫定UART接続のSBC | 機種・SBC側ポートは未確定 |
-| 上位通信 | [J13のOrion互換UART](cm4_uart.md) | SBC側配線と実機疎通は未確認。SPIは将来の設計案 |
+| 上位通信 | [J13のOrion互換UART](cm4_uart.md) | J13はUART、J15はSPI2の疎通試験に使用 |
 | 操作入力 | ボタン操作によるアクチュエーター出力デバッグを行う。U_BTNは旧HW同等。DIPと追加SWの配線は下記の対応表を参照 | DIPと追加SWによるモード選択方法・操作仕様 |
 
 以降のピン・周辺機能表は設定済みの内容であり、接続HWの型番や用途の確定を意味しません。IMUはICM-20602、OLEDはSH1106として実装しています。機体軸対応やキャリブレーション、モータードライバー、その他のセンサーやサブ基板の詳細は追加定義が必要です。
@@ -54,7 +54,7 @@ STM32G474RET6（LQFP64）を使用します。16 MHz HSIをPLLへ入力し、`M=
 | PC0 / PC1 | LPUART1 RX / TX | J13の上位UART |
 | PC4 | ラベルなし | GPIO出力、初期Low |
 | PC5 | IMU_FSYNC | GPIO入力、内部pullなし |
-| PC6 | CM4_CS | GPIO出力、初期Low |
+| PC6 | CM4_CS | プルアップ入力、立ち上がりで転送終了 |
 | PC7 / PC8 / PC9 | LED_G / LED_R / LED_B | GPIO出力、初期Low |
 | PC10 / PC11 | UART4 TX / RX | UART4 |
 | PC12 | LED_0 | GPIO出力、初期Low |
@@ -151,6 +151,6 @@ PA0～PA3はアナログ設定ですが、regular conversionはADC1_IN3（PA2、
 
 ### SPIとCS
 
-CM4との通信条件・役割は[specsのSPI設計案](../specs/proposals/control_modes.md#4ws-mainへのspi転送仮仕様)を参照します。SPI1はIMU用のmasterで、SPI2は現状software NSSのslave設定です。CM4_CSはSTM32側のGPIO出力になっており、設計案を実装する際にピン・生成設定との対応を確認します。J13のUARTはSPI2とCM4_CSを使いません。
+SPI1はIMU用のマスターです。SPI_IMU_CSは初期Lowで、Board開始時にHighへ戻し、転送時だけLowにします。
 
-SPI_IMU_CSとCM4_CSの生成初期レベルはLowです。IMUはBoard開始時にCSをHighへ戻し、SPI転送時だけLowにします。CM4_CSの役割と初期レベルはCM4通信仕様の確定時に確認します。
+J15は専用のSPI2スレーブです。1番はGND、2番はPC6（CS）、3番はPB13（SCK）、4番はPB14（MISO）、5番はPB15（MOSI）です。PC6はプルアップ入力です。ソフトウェアNSSを使用し、CSがHighの間もMISOが駆動されるため、他のスレーブと共有しないでください。CSを出力する旧FWへ戻す前にハーネスを外してください。J13のUARTと独立しており、SPIで駆動指令を受理しません。

@@ -30,6 +30,7 @@
 /* Private includes ----------------------------------------------------------*/
 /* USER CODE BEGIN Includes */
 #include "App/app.h"
+#include "Board/board_spi_probe.h"
 
 /* USER CODE END Includes */
 
@@ -108,6 +109,7 @@ int main(void)
   MX_CORDIC_Init();
   /* USER CODE BEGIN 2 */
   /* 全周辺初期化後に基礎ドライバを開始する。出力操作はAppの明示要求に限定する。 */
+  if (!board_spi_probe_init()) { Error_Handler(); }
   if (!app_init()) { Error_Handler(); }
 
   /* USER CODE END 2 */
