@@ -1,3 +1,5 @@
+> **開発先を [ibis-ssl/robots](https://github.com/ibis-ssl/robots/tree/main/atlas/main) に移しました。** 変更・不具合報告・最新の資料の確認には移行先を使ってください。
+
 # 4WS_MainFW
 
 [Radxaからの更新](doc/atlas_update.md)では、両スロットと各CAN基板の版を確認できます。ステアは従来方式とOrion互換CAN更新に対応します。
