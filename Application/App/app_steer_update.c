@@ -436,8 +436,16 @@ static void process_ofw(update_step_t step, uint32_t now)
         return;
     }
     if (step == OFW_CLOSE && elapsed < 2U) return;
+    /* 未送信が確定した要求だけは消去・確定を含めて再投入できる。
+     * 送信枠が再利用された場合は従来の応答待ちを継続する。 */
+    if (awaiting && board_can_tracked_unsent(bus)) {
+        if (attempts >= 5U) { fail(FAIL_TIMEOUT); return; }
+        if (elapsed < 2U + (attempts * 7U + token) % 11U) return;
+        awaiting = false;
+    }
     if (awaiting) {
-        uint32_t limit = step == OFW_ERASE ? 10000U : step == OFW_FINISH ? 5000U : 400U;
+        uint32_t limit = step == OFW_ERASE ? 10000U : step == OFW_FINISH ? 5000U :
+                         400U + (attempts * 7U + token) % 17U;
         if (elapsed < limit) return;
         if (step == OFW_HELLO && entry_count < 12U) {
             request_at = now;
@@ -461,7 +469,7 @@ static void process_ofw(update_step_t step, uint32_t now)
         data[2] = token;
         memcpy(data+4,&arg,4);
     }
-    if (board_can_send_immediate(bus,step == OFW_VERIFY ? 0x611U : 0x610U,data,8)) {
+    if (board_can_send_tracked(bus,step == OFW_VERIFY ? 0x611U : 0x610U,data)) {
         request_at = touched_at = now;
         ++attempts;
         awaiting = true;

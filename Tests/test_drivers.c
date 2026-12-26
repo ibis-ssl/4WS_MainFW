@@ -950,7 +950,7 @@ static void test_steer_ofw(void)
     assert(!app_power_version_request());
     unsigned idx=can_sent_count[1], written=0, bytes=0, hellos=0;
     bool entered=false, rebooted=false;
-    unsigned dropped=0, incomplete=0, entries=0;
+    unsigned dropped=0, incomplete=0, entries=0, erases=0, finishes=0;
     for (unsigned n=0; n<6000 && app_steer_update_locked(); ++n) {
         can_free[0]=can_free[1]=3;
         app_steer_update_process(++mock_tick);
@@ -985,6 +985,14 @@ static void test_steer_ofw(void)
                 assert(app_steer_update_accept(1,&version));
             } else if (tx->id==0x610) {
                 assert(entered && p[1]==33);
+                /* 消去と確定は初回だけ調停負け。送信済みの要求は繰り返さない。 */
+                if ((p[0]==2 && ++erases==1) || (p[0]==6 && ++finishes==1)) {
+                    can_regs[1].TXBTO=0;
+                    can_regs[1].TXBCF=latest_buffer[1];
+                    continue;
+                }
+                can_regs[1].TXBCF=0;
+                can_regs[1].TXBTO=latest_buffer[1];
                 uint32_t arg;
                 memcpy(&arg,p+4,4);
                 board_can_frame_t ack = {.id=0x671,.length=8,.data={p[0]|0x80U,0,33,p[2]}};
@@ -1009,10 +1017,18 @@ static void test_steer_ofw(void)
                 default: assert(false);
                 }
                 memcpy(ack.data+4,&written,4);
+                if (p[0]==2 || p[0]==6) {
+                    /* 消去は送信済み、確定は結果不明。遅延応答を待つ間は再投入しない。 */
+                    if (p[0]==6) can_regs[1].TXBTO=0;
+                    mock_tick += 450;
+                    app_steer_update_process(mock_tick);
+                    assert(idx==can_sent_count[1]);
+                }
                 assert(app_steer_update_accept(1,&ack));
             }
         }
     }
+    assert(erases==2 && finishes==2);
     assert(entries==3 && incomplete==5 && dropped==6 && hellos==2 && app_steer_update_status().state==STEER_UPDATE_DONE);
 }
 
